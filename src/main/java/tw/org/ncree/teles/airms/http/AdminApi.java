@@ -162,7 +162,8 @@ final class AdminApi {
   private void meta(RoutingContext ctx) {
     JsonArray perms = new JsonArray();
     for (Permission p : Permission.values()) {
-      perms.add(new JsonObject().put("key", p.name()).put("label", p.label()).put("description", p.description()));
+      perms.add(new JsonObject().put("key", p.name()).put("label", p.label()).put("description", p.description())
+          .put("adminImplicit", p.adminImplicit()));
     }
     Http.json(ctx, 200, new JsonObject().put("permissions", perms));
   }

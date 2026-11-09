@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -129,7 +128,7 @@ public final class AuthService {
     return hash(password).compose(h -> db.tx(c -> {
       if (AccountRepository.count(c) > 0) throw new AuthException(409, "已經有管理者帳號，請直接登入");
       long id = AccountRepository.insert(c, username, displayName.trim(), h, Account.Role.ADMIN, true, null, false,
-          EnumSet.allOf(Permission.class), now);
+          Permission.adminDefaults(), now);
       AuthLogRepository.audit(c, now, username, "SETUP_ADMIN", username, null, ip);
       return AccountRepository.load(c, id);
     })).map(a -> {

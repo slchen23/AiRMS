@@ -96,14 +96,16 @@ function fail(e, box = pageAlert) {
 
 // ---------------------------------------------------------------- 新增 / 編輯
 
-function renderPermissionBoxes(selected, disabled) {
+/** admin：管理者角色自動擁有 adminImplicit 的權限（勾選且不能改）；其他權限（內部工具）管理者也要另外勾選。 */
+function renderPermissionBoxes(selected, admin) {
   const fs = $('#u-perms');
   fs.querySelectorAll('.form-check').forEach((el) => el.remove());
   for (const p of permissions) {
     const id = `perm-${p.key}`;
+    const implicit = admin && p.adminImplicit;
     const input = h('input', { class: 'form-check-input', type: 'checkbox', id, value: p.key });
-    input.checked = disabled || selected.includes(p.key);
-    input.disabled = disabled;
+    input.checked = implicit || selected.includes(p.key);
+    input.disabled = implicit;
     fs.append(h('div', { class: 'form-check' }, input,
       h('label', { class: 'form-check-label', for: id }, p.label, ' ',
         h('span', { class: 'text-secondary small' }, `（${p.description}）`))));
@@ -113,7 +115,7 @@ function renderPermissionBoxes(selected, disabled) {
 $('#u-role').addEventListener('change', () => {
   const admin = $('#u-role').value === 'ADMIN';
   const selected = [...$('#u-perms').querySelectorAll('input:checked')].map((i) => i.value);
-  renderPermissionBoxes(admin ? [] : selected, admin);
+  renderPermissionBoxes(selected, admin);
 });
 
 function openEditor(user) {
@@ -144,7 +146,8 @@ $('#user-form').addEventListener('submit', async (ev) => {
     role,
     enabled: $('#u-enabled').checked,
     expiresAt: expiresDay === null ? null : expiresDay + DAY_MS,
-    permissions: role === 'ADMIN' ? [] : [...$('#u-perms').querySelectorAll('input:checked')].map((i) => i.value),
+    // 管理者只送不是自動擁有的權限（例如 VD／路段查詢）
+    permissions: [...$('#u-perms').querySelectorAll('input:checked:not(:disabled)')].map((i) => i.value),
   };
   if (!editing) {
     body.username = $('#u-username').value.trim();

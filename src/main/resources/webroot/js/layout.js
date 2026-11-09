@@ -1,6 +1,6 @@
 // 共用版面（AdminLTE 4）：上方列、左側選單、頁尾。各頁在 <div class="app-wrapper"> 裡只放 <main>，
 // 載入時同步插入版面（在 AdminLTE 初始化之前），登入狀態取得後再補上使用者選單與管理選單。
-import { api, h, icon, loadMe, ROLE_LABEL } from './common.js';
+import { api, h, icon, isAnalysis, loadMe, ROLE_LABEL } from './common.js';
 
 const MENU = [
   { key: 'home', href: '/index.html', icon: 'house', label: '首頁' },
@@ -8,6 +8,9 @@ const MENU = [
   // perm：需要該權限才顯示（管理者都有）；登入狀態取得後才決定是否顯示
   { key: 'control', href: '/airms.html', icon: 'sliders', label: 'AiRMS 控制', perm: 'AIRMS_CONTROL' },
   { key: 'query', href: '/query.html', icon: 'download', label: '資料下載', perm: 'DATA_DOWNLOAD' },
+  // 內部用（VD 健康檢測）：管理者也要另外勾選權限
+  { key: 'vdquery', href: '/vdquery.html', icon: 'activity', label: 'VD／路段查詢', perm: 'VD_QUERY' },
+  { key: 'vdmap', href: '/vdmap.html', icon: 'map', label: 'VD／路段地圖選取', perm: 'VD_QUERY' },
 ];
 
 const ADMIN_MENU = [
@@ -85,7 +88,9 @@ export async function initUser(shell) {
   if (user.role === 'ADMIN') shell.adminItems.forEach((el) => el.classList.remove('d-none'));
   const perms = user.permissions || [];
   document.querySelectorAll('.sidebar-menu li[data-perm]').forEach((li) => {
-    li.classList.toggle('d-none', !perms.includes(li.dataset.perm));
+    // 分析模式不提供 AiRMS 控制，選單也不顯示
+    const off = isAnalysis() && li.dataset.perm === 'AIRMS_CONTROL';
+    li.classList.toggle('d-none', off || !perms.includes(li.dataset.perm));
   });
 
   const logout = h('button', { type: 'button', class: 'dropdown-item' }, icon('box-arrow-right'), ' 登出');

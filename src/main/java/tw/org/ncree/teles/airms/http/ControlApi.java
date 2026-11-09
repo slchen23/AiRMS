@@ -18,10 +18,13 @@ final class ControlApi {
 
   private final AirmsControlService airms;
   private final LongSupplier clock;
+  private final boolean analysis;
 
-  ControlApi(AirmsControlService airms, LongSupplier clock) {
+  /** analysis：分析模式一律拒絕（避免在暫時的分析電腦上誤控真實設備）。 */
+  ControlApi(AirmsControlService airms, LongSupplier clock, boolean analysis) {
     this.airms = airms;
     this.clock = clock;
+    this.analysis = analysis;
   }
 
   void mount(Router router) {
@@ -42,6 +45,8 @@ final class ControlApi {
     int status = accessStatus(ctx);
     if (status == 401) {
       Http.error(ctx, 401, "請先登入");
+    } else if (analysis) {
+      Http.error(ctx, 403, "分析模式不提供 AiRMS 控制");
     } else if (Http.principal(ctx).account().mustChangePassword()) {
       Http.json(ctx, 403, new JsonObject().put("error", "請先變更密碼").put("mustChangePassword", true));
     } else if (status == 403) {

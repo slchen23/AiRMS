@@ -81,6 +81,30 @@ class AppConfigTest {
   }
 
   @Test
+  void analysisModeDisablesBackup() throws Exception {
+    JsonObject j = example();
+    assertEquals(AppConfig.Mode.NORMAL, AppConfig.parse(j).mode());
+    assertFalse(AppConfig.parse(j).analysis());
+
+    j.put("mode", "analysis");
+    AppConfig c = AppConfig.parse(j);
+    assertTrue(c.analysis());
+    assertTrue(c.notices().isEmpty());
+
+    // 分析模式不備份：config.json 誤開備份時忽略並提示（不檢查備份位置）
+    j.getJsonObject("backup").put("enabled", true).remove("targetDir");
+    c = AppConfig.parse(j);
+    assertTrue(c.analysis());
+    assertFalse(c.backup().enabled());
+    assertEquals(1, c.notices().size());
+    assertTrue(c.notices().get(0).contains("分析模式不備份"));
+
+    JsonObject bad = example().put("mode", "readonly");
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> AppConfig.parse(bad));
+    assertTrue(e.getMessage().contains("mode"));
+  }
+
+  @Test
   void oldRetentionKeysAreIgnoredWithNotice() throws Exception {
     JsonObject j = example();
     j.getJsonObject("retention").put("sectionHistoryDays", 760).put("feedAttemptDays", 90);

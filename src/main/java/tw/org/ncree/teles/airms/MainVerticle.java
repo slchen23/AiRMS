@@ -39,6 +39,7 @@ import tw.org.ncree.teles.airms.feed.RawXmlArchive;
 import tw.org.ncree.teles.airms.http.WebServer;
 import tw.org.ncree.teles.airms.parse.FeedTime;
 import tw.org.ncree.teles.airms.query.RmsExportService;
+import tw.org.ncree.teles.airms.query.VdQueryService;
 import tw.org.ncree.teles.airms.repo.ServiceRunRepository;
 import tw.org.ncree.teles.airms.repo.VdRepository;
 import tw.org.ncree.teles.airms.retention.RetentionService;
@@ -113,6 +114,11 @@ public final class MainVerticle extends VerticleBase {
           checkCertExpiry();
           certTimer = vertx.setPeriodic(CERT_CHECK_MS, id -> checkCertExpiry());
           if (setupCode != null) logSetupCode(setupCode);
+          if (app.config().analysis()) {
+            // 分析模式不記錄啟停：放回的 core.db 裡是樹莓派的執行紀錄，下載頁據此列出停機期間
+            log.warn("分析模式：不抓資料、不清除任何檔案、不備份、不提供 AiRMS 控制，只用來查看與下載資料目錄裡的資料");
+            return Future.succeededFuture();
+          }
           return recordRunStart();
         })
         .compose(v -> deployWorkers())
@@ -182,11 +188,13 @@ public final class MainVerticle extends VerticleBase {
         config.airmsDevice().responseTimeoutMs(), clock::millis);
     AirmsControlService airms = new AirmsControlService(core, airmsClient, airmsTarget, clock::millis);
     RampService ramps = new RampService(core, network);
-    RmsExportService export = new RmsExportService(vertx, monthly.get(Series.RMS), ramps::effectiveNetwork,
+    RmsExportService export = new RmsExportService(vertx, monthly.get(Series.RMS), backup, core, ramps::effectiveNetwork,
         volume.cacheRoot().resolve("export"), clock::millis);
+    VdQueryService vdQuery = new VdQueryService(vertx, monthly.get(Series.VD), monthly.get(Series.SECTION), backup, network,
+        liveView::current, volume.cacheRoot().resolve("export"), clock::millis);
     return new AppContext(config, clock, volume, core, live, Map.copyOf(monthly), new VdRepository(),
         archive, new FeedHttpClient(vertx, config.feedHttp()), new FeedStatusBoard(), settings, auth, network, liveView,
-        ramps, backup, airms, export, tlsCert);
+        ramps, backup, airms, export, vdQuery, tlsCert);
   }
 
   /** 憑證到期提醒：啟動時與之後每天一次（長時間不重啟的機器也看得到）；首頁另外顯示。 */
@@ -226,6 +234,8 @@ public final class MainVerticle extends VerticleBase {
   private Future<Void> deployWorkers() {
     DeploymentOptions opts = new DeploymentOptions().setThreadingModel(ThreadingModel.EVENT_LOOP);
     List<Future<String>> deployments = new ArrayList<>();
+    deployments.add(vertx.deployVerticle(new LiveViewVerticle(app.liveView()), opts));
+    if (app.config().analysis()) return Future.all(deployments).mapEmpty();   // 分析模式：不抓、不清、不備份
     // 三個來源都部署；停用與否、網址、間隔每一輪由系統設定決定，可在網頁上切換不必重啟。
     for (AppConfig.Feed feed : app.config().feeds()) {
       deployments.add(vertx.deployVerticle(new FeedVerticle(app, feed), opts));
@@ -236,7 +246,6 @@ public final class MainVerticle extends VerticleBase {
     deployments.add(vertx.deployVerticle(new RetentionVerticle(retention, app.config().retention().runEveryHours()),
         opts));
     deployments.add(vertx.deployVerticle(new BackupVerticle(app.backup(), app.clock()), opts));
-    deployments.add(vertx.deployVerticle(new LiveViewVerticle(app.liveView()), opts));
     return Future.all(deployments).mapEmpty();
   }
 
@@ -296,6 +305,7 @@ public final class MainVerticle extends VerticleBase {
       closing.add(app.feedHttp().close());
       closing.add(app.airms().close());
       closing.add(app.export().close());
+      closing.add(app.vdQuery().close());
       closing.add(app.auth().close());
       if (runId > 0) {
         marked = app.coreDb().run(c -> {

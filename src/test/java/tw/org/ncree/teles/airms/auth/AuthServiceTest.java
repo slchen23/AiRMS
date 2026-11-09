@@ -108,7 +108,15 @@ class AuthServiceTest {
       assertEquals(400, status(env.auth.setup(code, "admin", "系統管理者", "weak", IP)));
       Account a = await(env.auth.setup(code, "admin", "系統管理者", ADMIN_PW, IP));
       assertEquals(Account.Role.ADMIN, a.role());
-      assertEquals(EnumSet.allOf(Permission.class), a.permissions());
+      assertEquals(Permission.adminDefaults(), a.permissions());
+      // 內部工具（VD／路段查詢）管理者也要另外勾選
+      assertFalse(a.can(Permission.VD_QUERY));
+      assertTrue(a.can(Permission.DATA_DOWNLOAD));
+      Account withVd = new Account(a.id(), a.username(), a.displayName(), a.role(), a.enabled(), a.expiresAtMs(),
+          a.mustChangePassword(), a.failedCount(), a.lockedUntilMs(), a.lastLoginAtMs(),
+          EnumSet.of(Permission.VD_QUERY));
+      assertTrue(withVd.can(Permission.VD_QUERY));
+      assertTrue(withVd.toJson().getJsonArray("permissions").contains("VD_QUERY"));
       assertFalse(env.auth.setupNeeded());
       assertEquals(409, status(env.auth.setup(code, "admin2", "x", ADMIN_PW, IP)));
 

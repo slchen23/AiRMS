@@ -6,7 +6,7 @@ const params = new URLSearchParams(location.search);
 const alertBox = $('#password-alert');
 $('#password-hint').textContent = PASSWORD_HINT;
 
-const PERM_LABEL = { AIRMS_CONTROL: 'AiRMS 控制', DATA_DOWNLOAD: '資料下載', VIEW: '監視' };
+const PERM_LABEL = { AIRMS_CONTROL: 'AiRMS 控制', DATA_DOWNLOAD: '資料下載', VIEW: '監視', VD_QUERY: 'VD／路段查詢' };
 
 function renderProfile(user) {
   const row = (label, value) => [h('dt', { class: 'col-sm-4' }, label), h('dd', { class: 'col-sm-8' }, value)];

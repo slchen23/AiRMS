@@ -31,7 +31,7 @@ import tw.org.ncree.teles.airms.feed.FeedKind;
  * 路由與資安標頭。每個回應產生新的隨機 CSP nonce（不再用固定值）；
  * HTML 頁面中的 __CSP_NONCE__ 會換成這次的 nonce。請求本文有上限、不接受檔案上傳，
  * 任何錯誤都回應通用訊息，不外露例外細節。
- * 頁面權限：admin-*.html 需管理者、account.html 需登入、airms.html 需「AiRMS 控制」權限、query.html 需「資料下載」權限（舊網址 view2.html、airms2.html 轉到新網址）；
+ * 頁面權限：admin-*.html 需管理者、account.html 需登入、airms.html 需「AiRMS 控制」權限、query.html 需「資料下載」權限、vdquery.html、vdmap.html 需「VD／路段查詢」權限（舊網址 view2.html、airms2.html 轉到新網址）；
  * 首頁與 view.html 依系統設定「首頁與即時監視需要登入」。
  */
 public final class WebServer {
@@ -45,7 +45,7 @@ public final class WebServer {
 
   public static Router router(Vertx vertx, AppContext app) {
     Router router = Router.router(vertx);
-    AuthApi authApi = new AuthApi(app.auth(), app.config().http().tlsEnabled());
+    AuthApi authApi = new AuthApi(app.auth(), app.config().http().tlsEnabled(), app.config().analysis());
     router.route().handler(WebServer::securityHeaders);
     router.route().method(HttpMethod.POST).method(HttpMethod.PUT).method(HttpMethod.DELETE).method(HttpMethod.PATCH)
         .handler(BodyHandler.create(false).setBodyLimit(BODY_LIMIT));
@@ -55,8 +55,9 @@ public final class WebServer {
     authApi.mount(router);
     new AdminApi(app.auth(), app.settings(), app.ramps(), app.liveView(), app.network(), app.clock()::millis).mount(router);
     new ViewApi(app.ramps(), app.liveView(), app.settings()).mount(router);
-    new ControlApi(app.airms(), app.clock()::millis).mount(router);
+    new ControlApi(app.airms(), app.clock()::millis, app.config().analysis()).mount(router);
     new QueryApi(app.export(), app.ramps()::effectiveNetwork, app.auth()).mount(router);
+    new VdQueryApi(app.vdQuery(), app.ramps()::effectiveNetwork, app.auth()).mount(router);
     router.route("/api/*").handler(ctx -> Http.error(ctx, 404, "找不到這個 API"));
 
     // 測試期間用過的舊網址轉到新網址，書籤不會失效
@@ -103,6 +104,7 @@ public final class WebServer {
       // 控制頁一律需要登入與權限，不受「首頁與即時監視需要登入」影響
       if (p == null) return redirect(ctx, "/login.html?next=" + URLEncoder.encode(path, StandardCharsets.UTF_8));
       if (p.account().mustChangePassword()) return redirect(ctx, "/account.html?mustChange=1");
+      if (app.config().analysis()) return forbidden(ctx, "分析模式不提供 AiRMS 控制（這台不是正式機）。");
       if (ControlApi.accessStatus(ctx) != 200) return forbidden(ctx, "這個頁面需要「AiRMS 控制」權限。");
       return true;
     }
@@ -110,6 +112,12 @@ public final class WebServer {
       if (p == null) return redirect(ctx, "/login.html?next=" + URLEncoder.encode(path, StandardCharsets.UTF_8));
       if (p.account().mustChangePassword()) return redirect(ctx, "/account.html?mustChange=1");
       if (QueryApi.accessStatus(ctx) != 200) return forbidden(ctx, "這個頁面需要「資料下載」權限。");
+      return true;
+    }
+    if (path.equals("/vdquery.html") || path.equals("/vdmap.html")) {
+      if (p == null) return redirect(ctx, "/login.html?next=" + URLEncoder.encode(path, StandardCharsets.UTF_8));
+      if (p.account().mustChangePassword()) return redirect(ctx, "/account.html?mustChange=1");
+      if (VdQueryApi.accessStatus(ctx) != 200) return forbidden(ctx, "這個頁面需要「VD／路段查詢」權限。");
       return true;
     }
     boolean adminPage = path.startsWith("/admin-");
@@ -169,10 +177,12 @@ public final class WebServer {
    */
   private static void health(RoutingContext ctx, AppContext app) {
     Set<FeedKind> enabled = EnumSet.noneOf(FeedKind.class);
-    for (FeedKind k : FeedKind.values()) if (app.settings().feedEnabled(k)) enabled.add(k);
+    // 分析模式不抓資料，三個來源都顯示「已停用」
+    if (!app.config().analysis()) for (FeedKind k : FeedKind.values()) if (app.settings().feedEnabled(k)) enabled.add(k);
     JsonObject feeds = app.feedStatus().summary(enabled);
     boolean degraded = feeds.stream().anyMatch(e -> "DEGRADED".equals(((JsonObject) e.getValue()).getString("state")));
-    JsonObject out = new JsonObject().put("status", degraded ? "DEGRADED" : "OK");
+    JsonObject out = new JsonObject().put("status", degraded ? "DEGRADED" : "OK")
+        .put("mode", app.config().analysis() ? "analysis" : "normal");
     if (Http.principal(ctx) == null && ViewApi.loginRequired(app.settings())) {
       Http.json(ctx, 200, out);
       return;

@@ -208,6 +208,38 @@ public final class BackupService {
     return cfg.targetDir().toAbsolutePath().normalize();
   }
 
+  /** 外接硬碟（備份目的地）目前可讀：已啟用備份，且資料夾與標記檔都在。資料下載用來讀已移出 SD 卡的月檔。 */
+  public boolean targetReadable() {
+    if (!cfg.enabled() || cfg.targetDir() == null) return false;
+    Path t = target();
+    return Files.isDirectory(t) && Files.isRegularFile(t.resolve(cfg.volumeMarker()));
+  }
+
+  /** 外接硬碟上某系列某月的月檔備份；硬碟不可讀或沒有這個月時回傳 null。 */
+  public Path monthCopy(Series s, YearMonth m) {
+    if (!targetReadable()) return null;
+    Path f = target().resolve("db").resolve(s.key()).resolve(s.fileName(m));
+    return Files.isRegularFile(f) ? f : null;
+  }
+
+  /** 外接硬碟上有備份的月份（由舊到新）；硬碟不可讀時為空。 */
+  public List<YearMonth> monthCopies(Series s) {
+    List<YearMonth> out = new ArrayList<>();
+    if (!targetReadable()) return out;
+    Path dir = target().resolve("db").resolve(s.key());
+    if (!Files.isDirectory(dir)) return out;
+    try (var files = Files.list(dir)) {
+      files.forEach(p -> {
+        YearMonth m = s.monthOf(p.getFileName().toString());
+        if (m != null && Files.isRegularFile(p)) out.add(m);
+      });
+    } catch (IOException e) {
+      log.warn("讀取外接硬碟的月檔清單失敗：{}", e.getMessage());
+    }
+    out.sort(null);
+    return out;
+  }
+
   private Void checkTarget() {
     Path t = target();
     if (!Files.isDirectory(t) || !Files.isRegularFile(t.resolve(cfg.volumeMarker()))) {

@@ -474,3 +474,142 @@ body.layout-fixed .app-main.sections-main {
   content: "年";
   margin-left: 0.15rem;
 }
+
+.query-avail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.9rem;
+}
+
+.query-avail .is-warn {
+  color: #ffb347;
+}
+
+/* ---------------------------------------------------------------- VD／路段查詢（內部用） */
+.vdq-table-wrap {
+  max-height: 26rem;
+  overflow: auto;
+}
+.vdq-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--bs-body-bg);
+  white-space: nowrap;
+}
+.vdq-table tbody tr {
+  cursor: pointer;
+}
+.vdq-table tr.is-selected > td {
+  --bs-table-bg-state: var(--bs-primary-bg-subtle);
+}
+.vdq-check {
+  width: 2.25rem;
+}
+.vdq-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.75rem;
+  max-width: 34rem;
+}
+.vdq-km .form-control {
+  flex: 0 0 5.5rem;
+  width: 5.5rem;
+}
+.vdq-time {
+  width: 10.5rem;
+  background-color: var(--bs-body-bg);
+}
+
+/* VD／路段地圖選取（內部用） */
+.vdq-table-short {
+  max-height: 16rem;
+}
+.vdmap-wrap {
+  height: 62vh;
+  min-height: 380px;
+  background-color: #000;
+}
+.vdmap-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+}
+.vdmap-svg.is-pan { cursor: grab; }
+.vdmap-svg.is-select,
+.vdmap-svg.is-deselect { cursor: crosshair; }
+.vdmap-vd {
+  stroke: #111;
+  stroke-width: 1.2;
+  cursor: pointer;
+}
+.vdmap-vd.is-main { stroke: #fff; }
+.vdmap-vd.st-ok { fill: #2fb35a; }
+.vdmap-vd.st-warn { fill: #ffc107; }
+.vdmap-vd.st-bad { fill: #ff4d5e; }
+.vdmap-vd.st-none { fill: #8a8a8a; }
+.vdmap-vd.is-picked {
+  stroke: #3d8bfd;
+  stroke-width: 3.5;
+}
+.vdmap-vd:hover {
+  stroke: #fff;
+  stroke-width: 3;
+}
+.vdmap-sec {
+  fill: none;
+  stroke: #8a8a8a;
+  stroke-width: 9;
+  stroke-linecap: butt;
+  cursor: pointer;
+}
+.vdmap-sec:hover { stroke: #cfd4da; }
+.vdmap-sec.is-picked { stroke: #3d8bfd; }
+.vdmap-sec.is-picked:hover { stroke: #79aeff; }
+.vdmap-rect {
+  fill: rgba(61, 139, 253, 0.15);
+  stroke: #3d8bfd;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.vdmap-rect.is-deselect {
+  fill: rgba(220, 53, 69, 0.15);
+  stroke: #dc3545;
+}
+.vdmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.9rem;
+}
+.vdmap-dot {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.3rem;
+  border: 1px solid #333;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.vdmap-dot.st-ok { background-color: #2fb35a; }
+.vdmap-dot.st-warn { background-color: #ffc107; }
+.vdmap-dot.st-bad { background-color: #ff4d5e; }
+.vdmap-dot.st-none { background-color: #8a8a8a; }
+.vdmap-dot.is-picked {
+  background-color: transparent;
+  border: 3px solid #3d8bfd;
+}
+.vdmap-bar {
+  display: inline-block;
+  width: 1.4rem;
+  height: 0.45rem;
+  margin-right: 0.3rem;
+  background-color: #8a8a8a;
+  vertical-align: middle;
+}
+.vdmap-bar.is-picked { background-color: #3d8bfd; }

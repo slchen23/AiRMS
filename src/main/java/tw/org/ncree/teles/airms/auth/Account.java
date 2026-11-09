@@ -29,9 +29,9 @@ public record Account(
     return role == Role.ADMIN;
   }
 
-  /** 管理者擁有全部功能權限。 */
+  /** 管理者擁有 adminImplicit 的功能權限；其他（內部工具）要另外勾選。 */
   public boolean can(Permission p) {
-    return isAdmin() || permissions.contains(p);
+    return (isAdmin() && p.adminImplicit()) || permissions.contains(p);
   }
 
   public boolean expired(long nowMs) {

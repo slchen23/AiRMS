@@ -28,9 +28,13 @@ final class AuthApi {
   private final AuthService auth;
   private final boolean secureCookie;
 
-  AuthApi(AuthService auth, boolean secureCookie) {
+  private final boolean analysis;
+
+  /** analysis：分析模式（畫面據此隱藏 AiRMS 控制並顯示提示）。 */
+  AuthApi(AuthService auth, boolean secureCookie, boolean analysis) {
     this.auth = auth;
     this.secureCookie = secureCookie;
+    this.analysis = analysis;
   }
 
   /** 每個請求：讀 Cookie 找出登入身分；寫入請求檢查來源與 CSRF。 */
@@ -107,7 +111,7 @@ final class AuthApi {
         ok -> {
           ctx.response().addCookie(Cookie.cookie(COOKIE, ok.token()).setHttpOnly(true).setSecure(secureCookie)
               .setSameSite(CookieSameSite.STRICT).setPath("/"));
-          Http.json(ctx, 200, meJson(ok.principal()));
+          Http.json(ctx, 200, meJson(ok.principal()).put("analysis", analysis));
         });
   }
 
@@ -122,7 +126,7 @@ final class AuthApi {
   /** 目前登入者；未登入時回 {"user": null}（不回 401，純監視頁面不登入是正常狀態）。 */
   private void me(RoutingContext ctx) {
     AuthService.Principal p = Http.principal(ctx);
-    Http.json(ctx, 200, p == null ? new JsonObject().putNull("user") : meJson(p));
+    Http.json(ctx, 200, (p == null ? new JsonObject().putNull("user") : meJson(p)).put("analysis", analysis));
   }
 
   private void changePassword(RoutingContext ctx) {

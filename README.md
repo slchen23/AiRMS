@@ -34,6 +34,7 @@
    - 即時監視 `view.html`（P3）：預設要登入，且需「監視」或「AiRMS 控制」權限；只在內網使用時，可到「系統設定 → 首頁與即時監視需要登入」關閉
    - AiRMS 控制 `airms.html`（P4）：需「AiRMS 控制」權限；設備 IP 在「系統設定 → AiRMS 設備」填
    - 資料下載 `query.html`（P5）：需「資料下載」權限
+   - VD／路段查詢 `vdquery.html`（清單選取）、VD／路段地圖選取 `vdmap.html`（內部用，VD 健康檢測；見 `docs/VDQUERY.md`）：需「VD／路段查詢」權限，管理者也要在使用者管理另外勾選
    左側選單依權限顯示；管理者另有「使用者管理、登入管理、路網匝道、路網路段、系統設定」。
 
 `config.json`、`secrets.json`、`*.pfx`、資料庫與原始 XML 都已列在 `.gitignore`。
@@ -108,6 +109,7 @@ gradlew test
 
 | 項目 | 說明 |
 |---|---|
+| `mode` | `"normal"`（預設，正式機與測試機）或 `"analysis"`（分析模式：不抓資料、不清除任何檔案、不備份、不提供 AiRMS 控制，只用來下載資料目錄裡的資料，例如把外接硬碟的備份複製到另一台電腦下載；見 `docs/STORAGE.md`） |
 | `feeds.*.url` | 開發期用高公局外網網址；正式機改成內網來源網址即可，不用改程式 |
 | `feeds.*.intervalSeconds` | 抓取間隔（每一輪完成後才排下一輪，不會堆積） |
 | `feeds.section.filter` | 只存國1、國3、起點里程 99000～270000 的路段 |

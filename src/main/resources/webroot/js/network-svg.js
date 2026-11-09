@@ -269,6 +269,42 @@ export function sectionKey(s) {
 }
 
 /**
+ * 只畫底圖（VD／路段地圖選取頁用）：背景、路線、交流道名稱、方向與國道標誌；不畫匝道圓圈、屏柵線鈴、圖例。
+ * 回傳 routes：「國道|方向代碼」與「N國道|S/N」→ 路線點 [x, y, 里程]。不影響 renderNetwork。
+ */
+export function renderBaseMap(svg, net) {
+  const [vx, vy, vw, vh] = net.viewBox;
+  svg.replaceChildren();
+  svg.setAttribute('viewBox', `${vx} ${vy} ${vw} ${vh}`);
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  const defs = el('defs');
+  const marker = el('marker', { id: 'net-arrow', viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 5, markerHeight: 5,
+    orient: 'auto-start-reverse' });
+  marker.append(el('path', { d: 'M0,0 L10,5 L0,10 Z', class: 'end-arrow-head' }));
+  defs.append(marker);
+  svg.append(defs, el('rect', { class: 'net-bg', x: vx - vw, y: vy - vh, width: vw * 3, height: vh * 3 }));
+  const routes = new Map();
+  const order = [...net.freeways].sort((a, b) => (a.id === '3' ? -1 : 0) - (b.id === '3' ? -1 : 0));
+  for (const fw of order) {
+    const g = el('g', { class: `freeway freeway-${fw.id}` });
+    for (const [dir, route] of Object.entries(fw.routes)) {
+      const pts = pointsAttr(route.points);
+      g.append(el('polyline', { class: 'road-casing', points: pts }), el('polyline', { class: 'road-base', points: pts }));
+      routes.set(`${fw.id}|${route.directionId}`, route.points);
+      routes.set(`N${fw.id}|${dir}`, route.points);
+    }
+    svg.append(g);
+  }
+  const labels = el('g', { class: 'net-labels' });
+  for (const node of net.nodes) labels.append(labelGroup(node));
+  const deco = el('g', { class: 'net-decorations' });
+  for (const end of net.decorations.ends) deco.append(endMarks(end));
+  for (const s of net.decorations.shields) deco.append(shield(s.freeway, s.x, s.y, s.size));
+  svg.append(labels, deco);
+  return { routes };
+}
+
+/**
  * 畫出路網圖並回傳更新用的介面。
  * @param {SVGSVGElement} svg 目標 svg 元素（內容會被清空）
  * @param {object} net 路網設定檔

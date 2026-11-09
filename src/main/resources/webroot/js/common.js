@@ -55,13 +55,21 @@ export class ApiError extends Error {
   }
 }
 
-/** 目前登入者；未登入回傳 null。同時取得 CSRF token。 */
+let analysisMode = false;
+
+/** 目前登入者；未登入回傳 null。同時取得 CSRF token 與是否為分析模式。 */
 export async function loadMe() {
   const r = await fetch('/api/auth/me', { headers: { Accept: 'application/json' }, cache: 'no-store' });
   if (!r.ok) throw new ApiError(r.status, '無法取得登入狀態');
   const j = await r.json();
   csrfToken = j.user ? j.csrfToken : null;
+  analysisMode = j.analysis === true;
   return j.user || null;
+}
+
+/** 分析模式（config.json "mode": "analysis"）：不抓資料、不清除、不備份、不提供 AiRMS 控制。loadMe() 之後才有值。 */
+export function isAnalysis() {
+  return analysisMode;
 }
 
 export function setCsrfToken(token) {

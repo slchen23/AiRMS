@@ -35,6 +35,8 @@ const ACTION = {
   RAMP_UPDATE: '修改路網匝道',
   RAMP_RESET: '路網匝道還原預設',
   AIRMS_SET: 'AiRMS 設定送出',
+  DATA_DOWNLOAD: '資料下載',
+  VD_QUERY: 'VD／路段下載',
 };
 
 const AIRMS_OUTCOME = {
@@ -43,7 +45,7 @@ const AIRMS_OUTCOME = {
 };
 const airmsPair = (p) => (p ? `${p.sensitivity}／${p.on ? 'ON' : 'OFF'}` : '未知');
 
-const PERM_LABEL = { AIRMS_CONTROL: 'AiRMS 控制', DATA_DOWNLOAD: '資料下載', VIEW: '監視' };
+const PERM_LABEL = { AIRMS_CONTROL: 'AiRMS 控制', DATA_DOWNLOAD: '資料下載', VIEW: '監視', VD_QUERY: 'VD／路段查詢' };
 const permText = (list) => (list || []).map((p) => PERM_LABEL[p] || p).join('、') || '（無）';
 
 const FIELD = {

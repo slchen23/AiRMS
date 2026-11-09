@@ -1,12 +1,14 @@
-import { api, fmtTime, h } from './common.js';
+import { api, fmtTime, h, isAnalysis } from './common.js';
 import { initUser, renderShell } from './layout.js';
 
 const shell = renderShell('home');
 initUser(shell).then((user) => {
   if (!user) return;
-  const can = (user.permissions || []).includes('AIRMS_CONTROL');
+  const can = (user.permissions || []).includes('AIRMS_CONTROL') && !isAnalysis();
   document.getElementById('control-link').classList.toggle('d-none', !can);
-  document.getElementById('control-no-perm').classList.toggle('d-none', can);
+  const noPerm = document.getElementById('control-no-perm');
+  if (isAnalysis()) noPerm.textContent = '分析模式不提供 AiRMS 控制。';
+  noPerm.classList.toggle('d-none', can);
   const canQuery = (user.permissions || []).includes('DATA_DOWNLOAD');
   document.getElementById('query-link').classList.toggle('d-none', !canQuery);
   document.getElementById('query-no-perm').classList.toggle('d-none', canQuery);
@@ -35,11 +37,26 @@ async function loadHealth() {
         h('td', { class: 'text-end' }, f.consecutiveFailures ?? ''));
     });
     body.replaceChildren(...rows);
+    showMode(j.mode);
     showCert(j.tls);
-    showStorage(j.storage, j.backup);
+    showStorage(j.storage, j.backup, j.mode === 'analysis');
   } catch (e) {
     body.replaceChildren(h('tr', null, h('td', { colspan: '6', class: 'text-danger' }, e.message)));
   }
+}
+
+/** 分析模式：上方說明這台不抓資料、不清除、不備份、不提供 AiRMS 控制。 */
+function showMode(mode) {
+  const box = document.getElementById('mode-alert');
+  if (mode !== 'analysis') {
+    box.replaceChildren();
+    return;
+  }
+  box.replaceChildren(h('div', { class: 'alert alert-info d-flex align-items-start gap-2', role: 'status' },
+    h('i', { class: 'bi bi-clipboard-data fs-4', 'aria-hidden': 'true' }),
+    h('div', null, h('strong', null, '分析模式'),
+      '：這台電腦只用來查看與下載資料目錄裡的資料（例如從外接硬碟複製過來的備份），'
+      + '不抓取新資料、不清除任何檔案、不備份，也不提供 AiRMS 控制。')));
 }
 
 /** HTTPS 憑證到期日；快到期（系統設定的提醒天數內）或已過期時在上方顯示提醒。 */
@@ -80,7 +97,7 @@ function gb(bytes) {
 }
 
 /** 資料目錄剩餘空間與備份狀態；空間不足、備份失敗或逾期時在上方顯示提醒。 */
-function showStorage(st, bk) {
+function showStorage(st, bk, analysis = false) {
   const body = document.getElementById('storage-rows');
   const alert = document.getElementById('storage-alert');
   if (!st || !bk) {
@@ -96,7 +113,8 @@ function showStorage(st, bk) {
     h('tr', null, h('th', { class: 'w-25' }, '資料目錄'), h('td', null, st.dataDir)),
     h('tr', null, h('th', null, '磁碟空間'), h('td', { class: st.low ? 'text-danger fw-bold' : '' }, space)),
     h('tr', null, h('th', null, '備份'), h('td', null, h('span', { class: `badge text-bg-${kind}` }, label),
-      bk.enabled ? ` 每天 ${bk.dailyAt} 備份到 ${bk.targetDir}` : '（config.json 的 backup.enabled）')),
+      bk.enabled ? ` 每天 ${bk.dailyAt} 備份到 ${bk.targetDir}`
+        : (analysis ? '（分析模式不備份）' : '（config.json 的 backup.enabled）'))),
   ];
   if (bk.enabled) {
     rows.push(h('tr', null, h('th', null, '最後成功'), h('td', null, ms(bk.lastSuccessAt))));

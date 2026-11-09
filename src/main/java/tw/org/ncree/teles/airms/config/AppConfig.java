@@ -18,6 +18,7 @@ import tw.org.ncree.teles.airms.feed.FeedKind;
  * 相對路徑一律以程式的工作目錄為準。設定檔不放任何密碼，密碼在 secretsFile。
  */
 public record AppConfig(
+    Mode mode,
     Http http,
     Path secretsFile,
     Storage storage,
@@ -31,6 +32,16 @@ public record AppConfig(
     List<String> notices) {
 
   public static final int SUPPORTED_SCHEMA_VERSION = 1;
+
+  /**
+   * NORMAL：正式機與測試機。ANALYSIS（分析模式）：在其他電腦（例如 Windows）暫時執行，把外接硬碟上的備份放回資料目錄，
+   * 只用來查看與下載；不抓資料、不清除任何檔案、不備份、不提供 AiRMS 控制，也不記錄程式啟停。
+   */
+  public enum Mode { NORMAL, ANALYSIS }
+
+  public boolean analysis() {
+    return mode == Mode.ANALYSIS;
+  }
 
   public record Http(String host, int port, boolean tlsEnabled, Path keystorePath) { }
 
@@ -71,7 +82,14 @@ public record AppConfig(
 
   public static AppConfig parse(JsonObject json) {
     List<String> errors = new ArrayList<>();
+    List<String> notices = new ArrayList<>();
     int schema = json.getInteger("schemaVersion", -1);
+    Mode mode = Mode.NORMAL;
+    Object modeValue = json.getValue("mode");
+    if (modeValue != null) {
+      if ("analysis".equals(modeValue)) mode = Mode.ANALYSIS;
+      else if (!"normal".equals(modeValue)) errors.add("mode 只能是 \"normal\"（預設）或 \"analysis\"（分析模式）");
+    }
     if (schema != SUPPORTED_SCHEMA_VERSION) {
       errors.add("schemaVersion 必須是 " + SUPPORTED_SCHEMA_VERSION + "（目前：" + schema + "）");
     }
@@ -139,7 +157,6 @@ public record AppConfig(
       feedList.add(new Feed(kind, enabled, uri, interval, filter.copy()));
     }
 
-    List<String> notices = new ArrayList<>();
     JsonObject r = json.getJsonObject("retention", new JsonObject());
     for (String old : List.of("sectionHistoryDays", "rmsHistoryDays", "feedAttemptDays")) {
       if (r.containsKey(old)) {
@@ -155,7 +172,13 @@ public record AppConfig(
         intIn(r, "feedLogMonths", 3, 0, 1200, "retention.feedLogMonths", errors),
         intIn(r, "logDays", 90, 0, 36500, "retention.logDays", errors));
 
-    Backup backup = parseBackup(json.getJsonObject("backup", new JsonObject()), storageCfg, errors);
+    JsonObject backupJson = json.getJsonObject("backup", new JsonObject());
+    if (mode == Mode.ANALYSIS && Boolean.TRUE.equals(backupJson.getValue("enabled"))) {
+      // 分析模式不備份，也不檢查備份位置（分析用的電腦通常沒有那個外接硬碟）
+      notices.add("分析模式不備份，已忽略 config.json 的 backup.enabled");
+      backupJson = backupJson.copy().put("enabled", false);
+    }
+    Backup backup = parseBackup(backupJson, storageCfg, errors);
     AirmsDevice airms = parseAirmsDevice(json.getValue("airmsDevice"), errors);
 
     // 路網設定檔：不填就用程式內建的 network/network.json；要增減匝道時可指定外部檔案。
@@ -166,7 +189,7 @@ public record AppConfig(
     if (!errors.isEmpty()) {
       throw new IllegalArgumentException("設定檔有誤：\n- " + String.join("\n- ", errors));
     }
-    return new AppConfig(httpCfg, Path.of(secrets), storageCfg, feedHttp, xmlLimits, List.copyOf(feedList), retention,
+    return new AppConfig(mode, httpCfg, Path.of(secrets), storageCfg, feedHttp, xmlLimits, List.copyOf(feedList), retention,
         backup, airms, network, List.copyOf(notices));
   }
 
