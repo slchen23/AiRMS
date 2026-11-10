@@ -33,6 +33,7 @@ import tw.org.ncree.teles.airms.db.MonthlyStore;
 import tw.org.ncree.teles.airms.db.Schema;
 import tw.org.ncree.teles.airms.db.Series;
 import tw.org.ncree.teles.airms.feed.FeedHttpClient;
+import tw.org.ncree.teles.airms.feed.FeedKind;
 import tw.org.ncree.teles.airms.feed.FeedStatusBoard;
 import tw.org.ncree.teles.airms.feed.FeedVerticle;
 import tw.org.ncree.teles.airms.feed.RawXmlArchive;
@@ -40,6 +41,7 @@ import tw.org.ncree.teles.airms.http.WebServer;
 import tw.org.ncree.teles.airms.parse.FeedTime;
 import tw.org.ncree.teles.airms.query.RmsExportService;
 import tw.org.ncree.teles.airms.query.VdQueryService;
+import tw.org.ncree.teles.airms.status.FeedHealthService;
 import tw.org.ncree.teles.airms.repo.ServiceRunRepository;
 import tw.org.ncree.teles.airms.repo.VdRepository;
 import tw.org.ncree.teles.airms.retention.RetentionService;
@@ -192,9 +194,16 @@ public final class MainVerticle extends VerticleBase {
         volume.cacheRoot().resolve("export"), clock::millis);
     VdQueryService vdQuery = new VdQueryService(vertx, monthly.get(Series.VD), monthly.get(Series.SECTION), backup, network,
         liveView::current, volume.cacheRoot().resolve("export"), clock::millis);
+    FeedStatusBoard board = new FeedStatusBoard();
+    FeedHealthService feedHealth = new FeedHealthService(vertx, core, monthly.get(Series.FEEDLOG), backup, settings,
+        () -> {
+          java.util.Set<FeedKind> enabled = java.util.EnumSet.noneOf(FeedKind.class);
+          if (!config.analysis()) for (FeedKind k : FeedKind.values()) if (settings.feedEnabled(k)) enabled.add(k);
+          return board.summary(enabled);
+        }, !config.analysis(), clock::millis);
     return new AppContext(config, clock, volume, core, live, Map.copyOf(monthly), new VdRepository(),
-        archive, new FeedHttpClient(vertx, config.feedHttp()), new FeedStatusBoard(), settings, auth, network, liveView,
-        ramps, backup, airms, export, vdQuery, tlsCert);
+        archive, new FeedHttpClient(vertx, config.feedHttp()), board, settings, auth, network, liveView,
+        ramps, backup, airms, export, vdQuery, feedHealth, tlsCert);
   }
 
   /** 憑證到期提醒：啟動時與之後每天一次（長時間不重啟的機器也看得到）；首頁另外顯示。 */

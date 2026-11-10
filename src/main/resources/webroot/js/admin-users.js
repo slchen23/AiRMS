@@ -3,6 +3,7 @@ import {
   ROLE_LABEL, showAlert, toast, withBusy, $,
 } from './common.js';
 import { initUser, renderShell } from './layout.js';
+import { addMonths, todayIso } from './date-bar.js';
 
 const { DataTable, bootstrap } = window;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -135,6 +136,14 @@ function openEditor(user) {
 }
 
 $('#add-user').addEventListener('click', () => openEditor(null));
+
+// 到期日快速設定：從今天起算 3 個月、半年、1 年，或不限
+$('#u-expires-quick').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-months]');
+  if (!b) return;
+  const n = Number(b.dataset.months);
+  $('#u-expires').value = n ? addMonths(todayIso(), n) : '';
+});
 
 $('#user-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();

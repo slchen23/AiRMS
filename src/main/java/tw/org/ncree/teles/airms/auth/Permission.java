@@ -12,7 +12,9 @@ public enum Permission {
   AIRMS_CONTROL("AiRMS 控制", "讀取與設定 AiRMS 設備的儀控敏感性與開關，也可看即時監視", true),
   DATA_DOWNLOAD("資料下載", "依匝道與時間區間下載儀控時制", true),
   VIEW("監視", "看即時監視；系統設定「首頁與即時監視需要登入」開啟時才需要", true),
-  VD_QUERY("VD／路段查詢", "內部用：下載 VD 與路段的原始資料（健康檢測）；管理者也要另外勾選", false);
+  VD_QUERY("VD／路段查詢", "內部用：用清單選 VD／路段，下載原始資料（健康檢測）；管理者也要另外勾選", false),
+  VD_MAP("VD／路段地圖選取", "內部用：在路網圖上點選或框選 VD／路段，下載原始資料（健康檢測）；管理者也要另外勾選", false),
+  FEED_STATUS("抓取狀態", "內部用：查看各來源什麼時段沒有抓到資料（停機、失敗、拒收、來源沒更新）；管理者也要另外勾選", false);
 
   private final String label;
   private final String description;

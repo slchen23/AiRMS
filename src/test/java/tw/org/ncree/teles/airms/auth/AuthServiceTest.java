@@ -111,12 +111,15 @@ class AuthServiceTest {
       assertEquals(Permission.adminDefaults(), a.permissions());
       // 內部工具（VD／路段查詢）管理者也要另外勾選
       assertFalse(a.can(Permission.VD_QUERY));
+      assertFalse(a.can(Permission.VD_MAP));
+      assertFalse(a.can(Permission.FEED_STATUS));
       assertTrue(a.can(Permission.DATA_DOWNLOAD));
       Account withVd = new Account(a.id(), a.username(), a.displayName(), a.role(), a.enabled(), a.expiresAtMs(),
           a.mustChangePassword(), a.failedCount(), a.lockedUntilMs(), a.lastLoginAtMs(),
           EnumSet.of(Permission.VD_QUERY));
       assertTrue(withVd.can(Permission.VD_QUERY));
       assertTrue(withVd.toJson().getJsonArray("permissions").contains("VD_QUERY"));
+      assertFalse(withVd.can(Permission.VD_MAP));                  // 地圖選取頁是另一個權限
       assertFalse(env.auth.setupNeeded());
       assertEquals(409, status(env.auth.setup(code, "admin2", "x", ADMIN_PW, IP)));
 

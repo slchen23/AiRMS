@@ -3,6 +3,7 @@ import {
   showAlert, toast, withBusy, $,
 } from './common.js';
 import { initUser, renderShell } from './layout.js';
+import { createDayBar, isoToMs } from './date-bar.js';
 
 const { DataTable } = window;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -45,7 +46,7 @@ const AIRMS_OUTCOME = {
 };
 const airmsPair = (p) => (p ? `${p.sensitivity}／${p.on ? 'ON' : 'OFF'}` : '未知');
 
-const PERM_LABEL = { AIRMS_CONTROL: 'AiRMS 控制', DATA_DOWNLOAD: '資料下載', VIEW: '監視', VD_QUERY: 'VD／路段查詢' };
+const PERM_LABEL = { AIRMS_CONTROL: 'AiRMS 控制', DATA_DOWNLOAD: '資料下載', VIEW: '監視', VD_QUERY: 'VD／路段查詢', VD_MAP: 'VD／路段地圖選取', FEED_STATUS: '抓取狀態' };
 const permText = (list) => (list || []).map((p) => PERM_LABEL[p] || p).join('、') || '（無）';
 
 const FIELD = {
@@ -149,16 +150,17 @@ const logins = new DataTable('#logins', {
 const outcomeSelect = $('#l-outcome');
 for (const [key, [, label]] of Object.entries(OUTCOME)) outcomeSelect.append(h('option', { value: key }, label));
 
-function rangeQuery(fromInput, toInput) {
-  const from = dateInputToMs(fromInput.value);
-  const to = dateInputToMs(toInput.value);
-  if (from === null || to === null) throw new Error('請選擇起訖日期');
-  if (to < from) throw new Error('迄日不可早於起日');
-  return `from=${from}&to=${to + DAY_MS}`;
+/** 日期列（[-N日] 日期 [+N日]，1／7／30 天）→ 查詢參數。 */
+function rangeQuery(bar) {
+  const r = bar.get();
+  return `from=${isoToMs(r.from)}&to=${isoToMs(r.to)}`;
 }
 
+let loginBar = null;
+let auditBar = null;
+
 async function loadLogins() {
-  let q = rangeQuery($('#l-from'), $('#l-to'));
+  let q = rangeQuery(loginBar);
   const user = $('#l-user').value.trim();
   if (user) q += `&username=${encodeURIComponent(user)}`;
   if (outcomeSelect.value) q += `&outcome=${encodeURIComponent(outcomeSelect.value)}`;
@@ -235,7 +237,7 @@ const audit = new DataTable('#audit', {
 });
 
 async function loadAudit() {
-  const rows = (await api('GET', `/api/admin/audit?${rangeQuery($('#a-from'), $('#a-to'))}`)).rows;
+  const rows = (await api('GET', `/api/admin/audit?${rangeQuery(auditBar)}`)).rows;
   audit.clear().rows.add(rows).draw();
 }
 
@@ -258,10 +260,11 @@ document.querySelectorAll('button[data-bs-toggle="tab"]').forEach((tab) => {
     location.href = '/login.html?next=/admin-sessions.html';
     return;
   }
-  const today = isoDate(Date.now());
-  const weekAgo = isoDate(Date.now() - 6 * DAY_MS);
-  for (const id of ['#l-from', '#a-from']) $(id).value = weekAgo;
-  for (const id of ['#l-to', '#a-to']) $(id).value = today;
+  // 預設最近 7 天；換日期就重新查詢（帳號、結果等條件仍按「查詢」）
+  loginBar = createDayBar($('#l-dates'), { spans: [1, 7, 30], span: 7, param: 'l',
+    onChange: () => loadLogins().catch(fail) });
+  auditBar = createDayBar($('#a-dates'), { spans: [1, 7, 30], span: 7, param: 'a',
+    onChange: () => loadAudit().catch(fail) });
   try {
     await Promise.all([loadOnline(), loadLogins(), loadAudit()]);
   } catch (e) {

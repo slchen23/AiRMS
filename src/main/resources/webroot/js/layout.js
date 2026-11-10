@@ -10,7 +10,8 @@ const MENU = [
   { key: 'query', href: '/query.html', icon: 'download', label: '資料下載', perm: 'DATA_DOWNLOAD' },
   // 內部用（VD 健康檢測）：管理者也要另外勾選權限
   { key: 'vdquery', href: '/vdquery.html', icon: 'activity', label: 'VD／路段查詢', perm: 'VD_QUERY' },
-  { key: 'vdmap', href: '/vdmap.html', icon: 'map', label: 'VD／路段地圖選取', perm: 'VD_QUERY' },
+  { key: 'vdmap', href: '/vdmap.html', icon: 'map', label: 'VD／路段地圖選取', perm: 'VD_MAP' },
+  { key: 'feedstatus', href: '/feedstatus.html', icon: 'heart-pulse', label: '抓取狀態', perm: 'FEED_STATUS' },
 ];
 
 const ADMIN_MENU = [

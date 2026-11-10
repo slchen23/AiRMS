@@ -76,6 +76,9 @@ public final class SettingsService {
           "正式機改成內網來源網址；下一輪抓取生效"));
       add(new Def(feedKey(k, "intervalSeconds"), g, "抓取間隔（秒）", Type.INT, 10, 3600, f.intervalSeconds(),
           "每一輪完成後才排下一輪"));
+      add(new Def(feedKey(k, "staleMinutes"), g, "來源沒更新門檻（分鐘）", Type.INT, 1, 1440,
+          k == FeedKind.VD ? 15 : 5,
+          "抓取狀態頁：資料時間（檔頭時間）超過這段時間沒有前進，就列為「來源沒更新」"));
     }
     AppConfig.Retention r = config.retention();
     String rg = "資料保留";
@@ -171,6 +174,10 @@ public final class SettingsService {
   public URI feedUrl(FeedKind k) {
     String s = (String) get(feedKey(k, "url"));
     return s.isEmpty() ? null : URI.create(s);
+  }
+
+  public int feedStaleMinutes(FeedKind k) {
+    return (Integer) get(feedKey(k, "staleMinutes"));
   }
 
   public int feedIntervalSeconds(FeedKind k) {

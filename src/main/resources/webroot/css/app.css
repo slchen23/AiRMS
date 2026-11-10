@@ -434,7 +434,7 @@ body.layout-fixed .app-main.sections-main {
 }
 
 .query-time input {
-  width: 13rem;
+  width: 14.5rem;
   cursor: pointer;
   background: #fff;
   color: #111;
@@ -518,7 +518,7 @@ body.layout-fixed .app-main.sections-main {
   width: 5.5rem;
 }
 .vdq-time {
-  width: 10.5rem;
+  width: 12.5rem;
   background-color: var(--bs-body-bg);
 }
 
@@ -613,3 +613,119 @@ body.layout-fixed .app-main.sections-main {
   vertical-align: middle;
 }
 .vdmap-bar.is-picked { background-color: #3d8bfd; }
+
+/* ---------------------------------------------------------------- 抓取狀態（內部用） */
+.fs-timeline {
+  overflow-x: auto;
+}
+.fs-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 40rem;
+  margin-bottom: 3px;
+}
+.fs-label {
+  flex: 0 0 4.5rem;
+  font-size: 0.85rem;
+  text-align: right;
+  color: var(--bs-secondary-color);
+}
+.fs-cells {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 1px;
+}
+.fs-cell {
+  height: 1.6rem;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  cursor: pointer;
+}
+.fs-cell:hover,
+.fs-cell:focus-visible {
+  outline: 2px solid var(--bs-emphasis-color);
+  outline-offset: 0;
+  z-index: 1;
+}
+.fs-axis {
+  position: relative;
+  flex: 1 1 auto;
+  height: 1.2rem;
+  font-size: 0.75rem;
+  color: var(--bs-secondary-color);
+}
+.fs-tick {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+.s-ok, .s-up { background-color: #2fb35a; }
+.s-warn, .s-partial { background-color: #ffc107; }
+.s-fail { background-color: #dc3545; }
+.s-stale { background-color: #fd7e14; }
+.s-none { background-color: #8e5bd8; }
+.s-disabled { background-color: #adb5bd; }
+.s-down { background-color: #343a40; }
+.s-unknown {
+  background-color: #e9ecef;
+  background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(0, 0, 0, 0.12) 3px 5px);
+}
+.s-future {
+  background-color: transparent;
+  outline: 1px dashed var(--bs-border-color);
+  outline-offset: -1px;
+  cursor: default;
+}
+.fs-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.8rem;
+}
+.fs-swatch {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-right: 0.3rem;
+  border-radius: 2px;
+  vertical-align: -2px;
+}
+.fs-badge-none {
+  color: #fff;
+  background-color: #8e5bd8;
+}
+.fs-badge-stale {
+  color: #000;
+  background-color: #fd7e14;
+}
+
+/* ---------------------------------------------------------------- 日期列（js/date-bar.js） */
+.date-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.date-bar-input {
+  width: 9.5rem;
+  text-align: center;
+  cursor: pointer;
+  background-color: var(--bs-body-bg);
+}
+.date-bar-today,
+.date-bar-range {
+  color: var(--bs-secondary-color);
+}
+.query-shift {
+  margin: 0.4rem 0 0.2rem;
+}
+.query-shift .btn {
+  color: #ddd;
+  border-color: #777;
+}
+.query-shift .btn:hover:not(:disabled) {
+  color: #111;
+  background-color: #ddd;
+}

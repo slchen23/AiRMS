@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tw.org.ncree.teles.airms.AppContext;
+import tw.org.ncree.teles.airms.auth.Permission;
 import tw.org.ncree.teles.airms.settings.SettingsService;
 import tw.org.ncree.teles.airms.config.TlsKeystore;
 import tw.org.ncree.teles.airms.auth.AuthService;
@@ -31,7 +32,7 @@ import tw.org.ncree.teles.airms.feed.FeedKind;
  * 路由與資安標頭。每個回應產生新的隨機 CSP nonce（不再用固定值）；
  * HTML 頁面中的 __CSP_NONCE__ 會換成這次的 nonce。請求本文有上限、不接受檔案上傳，
  * 任何錯誤都回應通用訊息，不外露例外細節。
- * 頁面權限：admin-*.html 需管理者、account.html 需登入、airms.html 需「AiRMS 控制」權限、query.html 需「資料下載」權限、vdquery.html、vdmap.html 需「VD／路段查詢」權限（舊網址 view2.html、airms2.html 轉到新網址）；
+ * 頁面權限：admin-*.html 需管理者、account.html 需登入、airms.html 需「AiRMS 控制」權限、query.html 需「資料下載」權限、vdquery.html 需「VD／路段查詢」權限、vdmap.html 需「VD／路段地圖選取」權限、feedstatus.html 需「抓取狀態」權限（舊網址 view2.html、airms2.html 轉到新網址）；
  * 首頁與 view.html 依系統設定「首頁與即時監視需要登入」。
  */
 public final class WebServer {
@@ -56,8 +57,9 @@ public final class WebServer {
     new AdminApi(app.auth(), app.settings(), app.ramps(), app.liveView(), app.network(), app.clock()::millis).mount(router);
     new ViewApi(app.ramps(), app.liveView(), app.settings()).mount(router);
     new ControlApi(app.airms(), app.clock()::millis, app.config().analysis()).mount(router);
-    new QueryApi(app.export(), app.ramps()::effectiveNetwork, app.auth()).mount(router);
+    new QueryApi(app.export(), app.ramps()::effectiveNetwork, app.auth(), app.feedHealth()).mount(router);
     new VdQueryApi(app.vdQuery(), app.ramps()::effectiveNetwork, app.auth()).mount(router);
+    new FeedHealthApi(app.feedHealth()).mount(router);
     router.route("/api/*").handler(ctx -> Http.error(ctx, 404, "找不到這個 API"));
 
     // 測試期間用過的舊網址轉到新網址，書籤不會失效
@@ -114,10 +116,19 @@ public final class WebServer {
       if (QueryApi.accessStatus(ctx) != 200) return forbidden(ctx, "這個頁面需要「資料下載」權限。");
       return true;
     }
+    if (path.equals("/feedstatus.html")) {
+      if (p == null) return redirect(ctx, "/login.html?next=" + URLEncoder.encode(path, StandardCharsets.UTF_8));
+      if (p.account().mustChangePassword()) return redirect(ctx, "/account.html?mustChange=1");
+      if (FeedHealthApi.accessStatus(ctx) != 200) return forbidden(ctx, "這個頁面需要「抓取狀態」權限。");
+      return true;
+    }
     if (path.equals("/vdquery.html") || path.equals("/vdmap.html")) {
       if (p == null) return redirect(ctx, "/login.html?next=" + URLEncoder.encode(path, StandardCharsets.UTF_8));
       if (p.account().mustChangePassword()) return redirect(ctx, "/account.html?mustChange=1");
-      if (VdQueryApi.accessStatus(ctx) != 200) return forbidden(ctx, "這個頁面需要「VD／路段查詢」權限。");
+      boolean map = path.equals("/vdmap.html");
+      if (VdQueryApi.pageStatus(ctx, map ? Permission.VD_MAP : Permission.VD_QUERY) != 200) {
+        return forbidden(ctx, map ? "這個頁面需要「VD／路段地圖選取」權限。" : "這個頁面需要「VD／路段查詢」權限。");
+      }
       return true;
     }
     boolean adminPage = path.startsWith("/admin-");

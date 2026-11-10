@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/vendor/adminlte-4.10.0/css/adminlte.min.css">
   <link rel="stylesheet" href="/vendor/bootstrap-icons-1.13.2/bootstrap-icons.min.css">
   <link rel="stylesheet" href="/vendor/datatables-3.1.5/css/dataTables.bootstrap5.min.css">
+  <link rel="stylesheet" href="/vendor/flatpickr-4.6.13/flatpickr.min.css">
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body class="layout-fixed sidebar-expand-lg bg-body-tertiary">
@@ -45,12 +46,8 @@
           <div class="tab-pane fade" id="pane-logins" role="tabpanel" aria-labelledby="tab-logins" tabindex="0">
             <form class="row g-2 align-items-end mb-3" id="logins-filter">
               <div class="col-auto">
-                <label for="l-from" class="form-label">起日</label>
-                <input type="date" class="form-control form-control-sm" id="l-from" required>
-              </div>
-              <div class="col-auto">
-                <label for="l-to" class="form-label">迄日</label>
-                <input type="date" class="form-control form-control-sm" id="l-to" required>
+                <div class="form-label">日期</div>
+                <div id="l-dates"></div>
               </div>
               <div class="col-auto">
                 <label for="l-user" class="form-label">帳號</label>
@@ -71,12 +68,8 @@
           <div class="tab-pane fade" id="pane-audit" role="tabpanel" aria-labelledby="tab-audit" tabindex="0">
             <form class="row g-2 align-items-end mb-3" id="audit-filter">
               <div class="col-auto">
-                <label for="a-from" class="form-label">起日</label>
-                <input type="date" class="form-control form-control-sm" id="a-from" required>
-              </div>
-              <div class="col-auto">
-                <label for="a-to" class="form-label">迄日</label>
-                <input type="date" class="form-control form-control-sm" id="a-to" required>
+                <div class="form-label">日期</div>
+                <div id="a-dates"></div>
               </div>
               <div class="col-auto">
                 <button type="submit" class="btn btn-primary btn-sm" id="audit-submit"><i class="bi bi-search" aria-hidden="true"></i> 查詢</button>
@@ -95,6 +88,8 @@
 <script nonce="__CSP_NONCE__" src="/vendor/datatables-3.1.5/js/dataTables.min.js"></script>
 <script nonce="__CSP_NONCE__" src="/vendor/datatables-3.1.5/js/dataTables.bootstrap5.min.js"></script>
 <script nonce="__CSP_NONCE__" src="/vendor/adminlte-4.10.0/js/adminlte.min.js"></script>
+<script nonce="__CSP_NONCE__" src="/vendor/flatpickr-4.6.13/flatpickr.min.js"></script>
+<script nonce="__CSP_NONCE__" src="/vendor/flatpickr-4.6.13/l10n/zh-tw.js"></script>
 <script nonce="__CSP_NONCE__" type="module" src="/js/admin-sessions.js"></script>
 </body>
 </html>

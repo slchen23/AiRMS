@@ -34,7 +34,8 @@
    - 即時監視 `view.html`（P3）：預設要登入，且需「監視」或「AiRMS 控制」權限；只在內網使用時，可到「系統設定 → 首頁與即時監視需要登入」關閉
    - AiRMS 控制 `airms.html`（P4）：需「AiRMS 控制」權限；設備 IP 在「系統設定 → AiRMS 設備」填
    - 資料下載 `query.html`（P5）：需「資料下載」權限
-   - VD／路段查詢 `vdquery.html`（清單選取）、VD／路段地圖選取 `vdmap.html`（內部用，VD 健康檢測；見 `docs/VDQUERY.md`）：需「VD／路段查詢」權限，管理者也要在使用者管理另外勾選
+   - VD／路段查詢 `vdquery.html`（清單選取）、VD／路段地圖選取 `vdmap.html`（內部用，VD 健康檢測；見 `docs/VDQUERY.md`）：各需「VD／路段查詢」「VD／路段地圖選取」權限，管理者也要在使用者管理另外勾選
+   - 抓取狀態 `feedstatus.html`（內部用：什麼時段哪些資料沒抓到；見 `docs/FEEDSTATUS.md`）：需「抓取狀態」權限，管理者也要另外勾選
    左側選單依權限顯示；管理者另有「使用者管理、登入管理、路網匝道、路網路段、系統設定」。
 
 `config.json`、`secrets.json`、`*.pfx`、資料庫與原始 XML 都已列在 `.gitignore`。

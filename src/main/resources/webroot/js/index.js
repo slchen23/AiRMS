@@ -12,7 +12,27 @@ initUser(shell).then((user) => {
   const canQuery = (user.permissions || []).includes('DATA_DOWNLOAD');
   document.getElementById('query-link').classList.toggle('d-none', !canQuery);
   document.getElementById('query-no-perm').classList.toggle('d-none', canQuery);
+  if ((user.permissions || []).includes('FEED_STATUS')) loadFeedAlert();
 });
+
+/** 有「抓取狀態」權限時：最近 24 小時有中斷就在上方提醒，連到抓取狀態頁。 */
+async function loadFeedAlert() {
+  const box = document.getElementById('feed-alert');
+  try {
+    const { sources } = await api('GET', '/api/feedstatus/summary');
+    const parts = Object.values(sources).map((s) => `${s.label} ${s.count} 次（共 ${s.minutes} 分）`);
+    if (!parts.length) {
+      box.replaceChildren();
+      return;
+    }
+    box.replaceChildren(h('div', { class: 'alert alert-warning d-flex align-items-center gap-2 flex-wrap', role: 'status' },
+      h('i', { class: 'bi bi-heart-pulse fs-5', 'aria-hidden': 'true' }),
+      h('span', null, `最近 24 小時有資料沒抓到：${parts.join('；')}。`),
+      h('a', { href: '/feedstatus.html', class: 'alert-link' }, '看抓取狀態')));
+  } catch (e) {
+    box.replaceChildren();
+  }
+}
 
 const STATE = {
   OK: ['success', '正常'],
