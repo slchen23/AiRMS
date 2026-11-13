@@ -106,6 +106,9 @@ airms-data/                      正式機在 SD 卡上
 gradlew test
 ```
 
+測試的 log 只印在主控台（`src/test/resources/log4j2-test.xml`），不會寫進 `logs/airms.log`，
+所以測試刻意製造的警告不會和實際執行的紀錄混在一起。
+
 ## 設定重點
 
 | 項目 | 說明 |

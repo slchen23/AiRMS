@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>資料下載 - AiRMS</title>
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/adminlte-4.10.0/css/adminlte.min.css">
+  <link rel="stylesheet" href="/vendor/bootstrap-icons-1.13.2/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/vendor/flatpickr-4.6.13/themes/dark.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/network.css">
+</head>
+<body class="view-page airms-page query-page" data-bs-theme="dark">
+  <header class="view-bar">
+    <a class="view-brand" href="/index.html" title="回首頁">AiRMS</a>
+    <span class="view-title">資料下載</span>
+    <span class="badge text-bg-info d-none" id="mode-badge" title="不抓取新資料、不清除、不備份；下載的是資料目錄裡的資料">分析模式</span>
+    <span class="view-status" id="view-status" role="status" aria-live="polite"></span>
+    <span class="view-tools">
+      <span class="view-user" id="view-user"></span>
+      <button type="button" class="btn btn-outline-light btn-sm" id="logout-btn" title="登出"><i class="bi bi-box-arrow-right" aria-hidden="true"></i></button>
+      <a class="btn btn-outline-light btn-sm" href="/index.html" title="回首頁"><i class="bi bi-house" aria-hidden="true"></i></a>
+    </span>
+  </header>
+  <main class="view-map query-map">
+    <svg id="network" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="匝道路網圖，點選要下載資料的匝道"></svg>
+  </main>
+  <section class="airms-panel" aria-label="下載設定">
+    <div class="airms-box" id="step1">
+      <h2 class="airms-box-title">步驟 1：選擇欲下載資料的匝道</h2>
+      <div class="query-modes" role="radiogroup" aria-label="選擇方式">
+        <label class="query-mode"><input type="radio" name="sel-mode" value="all"> 全選</label>
+        <label class="query-mode"><input type="radio" name="sel-mode" value="custom"> 自選</label>
+        <label class="query-mode"><input type="radio" name="sel-mode" value="clear"> 全部清除</label>
+      </div>
+      <div class="airms-meta"><span id="sel-count">尚未選擇匝道</span></div>
+      <div class="airms-hint" id="sel-hint">在路網圖上點匝道圓圈選取；切成 2～3 格的圓圈每一格可以分開選。「外」沒有儀控，不能選。</div>
+    </div>
+
+    <div class="airms-box" id="step2">
+      <h2 class="airms-box-title">步驟 2：設定欲下載資料的時間起迄</h2>
+      <div class="query-avail" id="avail" aria-live="polite">讀取可下載的資料期間…</div>
+      <div class="query-times">
+        <label class="query-time" for="time-from">開始時間（年/月/日/時）
+          <input type="text" class="form-control form-control-sm" id="time-from" placeholder="請點擊選擇開始時間..." readonly>
+        </label>
+        <label class="query-time" for="time-to">結束時間（年/月/日/時）
+          <input type="text" class="form-control form-control-sm" id="time-to" placeholder="請點擊選擇結束時間..." readonly>
+        </label>
+      </div>
+      <div class="query-shift" id="time-shift"></div>
+      <div class="query-modes" role="radiogroup" aria-label="資料間隔">
+        <span class="airms-k">每一列的間隔</span>
+        <label class="query-mode"><input type="radio" name="interval" value="5" checked> 每 5 分鐘</label>
+        <label class="query-mode"><input type="radio" name="interval" value="1"> 每 1 分鐘</label>
+      </div>
+      <div class="airms-hint">包含開始與結束時間；結束時間晚於現在時，只到現在為止。灰色的日期沒有資料，不能選。</div>
+    </div>
+
+    <div class="airms-box" id="step3">
+      <h2 class="airms-box-title">步驟 3：下載</h2>
+      <div class="airms-meta"><span id="row-estimate">—</span></div>
+      <button type="button" class="btn btn-warning fw-bold" id="download-btn" disabled>下載</button>
+      <div class="airms-error" id="download-error" role="alert"></div>
+      <div class="airms-hint">CSV 檔（Excel 可直接開啟）：每一列是一個匝道在一個時間點的 RMS 運作資料；最後一欄「AI 儀控時制」在時制檔接收完成前是空白。</div>
+    </div>
+  </section>
+
+  <div class="modal fade" id="done-modal" tabindex="-1" aria-labelledby="done-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="done-title"><i class="bi bi-check-circle text-success" aria-hidden="true"></i> 檔案下載完成</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-1">檔名：<span class="fw-bold text-break" id="done-name"></span></p>
+          <p class="mb-1">儲存位置：瀏覽器的下載資料夾（通常是「下載」資料夾；瀏覽器若設定為每次詢問，則是您選擇的位置）</p>
+          <p class="mb-0 text-secondary" id="done-rows"></p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary" data-bs-dismiss="modal">關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+<script nonce="__CSP_NONCE__" src="/vendor/bootstrap-5.3.8/js/bootstrap.bundle.min.js"></script>
+<script nonce="__CSP_NONCE__" src="/vendor/flatpickr-4.6.13/flatpickr.min.js"></script>
+<script nonce="__CSP_NONCE__" src="/vendor/flatpickr-4.6.13/l10n/zh-tw.js"></script>
+<script nonce="__CSP_NONCE__" type="module" src="/js/query.js"></script>
+</body>
+</html>

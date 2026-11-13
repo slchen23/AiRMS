@@ -159,12 +159,17 @@ function rangeQuery(bar) {
 let loginBar = null;
 let auditBar = null;
 
+let loginSeq = 0;
+let auditSeq = 0;
+
 async function loadLogins() {
   let q = rangeQuery(loginBar);
   const user = $('#l-user').value.trim();
   if (user) q += `&username=${encodeURIComponent(user)}`;
   if (outcomeSelect.value) q += `&outcome=${encodeURIComponent(outcomeSelect.value)}`;
+  const seq = ++loginSeq;      // 連續換日期時只採用最後一次的結果
   const rows = (await api('GET', `/api/admin/login-history?${q}`)).rows;
+  if (seq !== loginSeq) return;
   logins.clear().rows.add(rows).draw();
 }
 
@@ -237,7 +242,9 @@ const audit = new DataTable('#audit', {
 });
 
 async function loadAudit() {
+  const seq = ++auditSeq;
   const rows = (await api('GET', `/api/admin/audit?${rangeQuery(auditBar)}`)).rows;
+  if (seq !== auditSeq) return;
   audit.clear().rows.add(rows).draw();
 }
 

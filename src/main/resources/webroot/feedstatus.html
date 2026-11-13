@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>抓取狀態 - AiRMS</title>
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/adminlte-4.10.0/css/adminlte.min.css">
+  <link rel="stylesheet" href="/vendor/bootstrap-icons-1.13.2/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/vendor/flatpickr-4.6.13/flatpickr.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="layout-fixed sidebar-expand-lg bg-body-tertiary">
+<div class="app-wrapper">
+  <main class="app-main">
+    <div class="app-content-header">
+      <div class="container-fluid d-flex align-items-center gap-2 flex-wrap">
+        <h3 class="mb-0">抓取狀態</h3>
+        <span class="badge text-bg-secondary">內部用</span>
+        <span class="badge text-bg-info d-none" id="mode-badge">分析模式</span>
+      </div>
+    </div>
+    <div class="app-content">
+      <div class="container-fluid">
+        <div id="page-alert"></div>
+
+        <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+          <span class="small text-secondary">日期</span>
+          <div id="date-bar"></div>
+          <button type="button" class="btn btn-outline-secondary btn-sm ms-auto" id="reload"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> 重新整理</button>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title fs-6 mb-0">目前狀態</h3></div>
+          <div class="card-body p-0">
+            <div class="table-responsive">
+              <table class="table table-sm mb-0">
+                <thead><tr><th>來源</th><th>狀態</th><th>最後一次抓取</th><th>最後成功</th><th>資料時間</th><th class="text-end">連續失敗</th><th class="text-end">沒更新門檻</th></tr></thead>
+                <tbody id="current-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+            <h3 class="card-title fs-6 mb-0">時間軸</h3>
+            <span class="small text-secondary" id="tl-note"></span>
+            <div class="fs-legend small ms-auto">
+              <span><i class="fs-swatch s-ok" aria-hidden="true"></i>正常</span>
+              <span><i class="fs-swatch s-warn" aria-hidden="true"></i>有失敗但有成功</span>
+              <span><i class="fs-swatch s-fail" aria-hidden="true"></i>整格沒抓到</span>
+              <span><i class="fs-swatch s-stale" aria-hidden="true"></i>來源沒更新</span>
+              <span><i class="fs-swatch s-none" aria-hidden="true"></i>沒有抓取紀錄</span>
+              <span><i class="fs-swatch s-disabled" aria-hidden="true"></i>來源停用</span>
+              <span><i class="fs-swatch s-down" aria-hidden="true"></i>系統停機</span>
+              <span><i class="fs-swatch s-unknown" aria-hidden="true"></i>不明</span>
+            </div>
+          </div>
+          <div class="card-body">
+            <div id="timeline" class="fs-timeline"></div>
+            <div class="small text-secondary mt-2" id="tl-notes"></div>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+            <h3 class="card-title fs-6 mb-0">中斷清單</h3>
+            <span class="small text-secondary" id="inc-count"></span>
+            <span class="badge text-bg-primary d-none" id="inc-window"></span>
+            <button type="button" class="btn btn-link btn-sm p-0 d-none" id="inc-window-clear">看全部</button>
+            <div class="ms-auto d-flex flex-wrap gap-2 align-items-center">
+              <select class="form-select form-select-sm w-auto" id="inc-source" aria-label="來源">
+                <option value="">全部來源</option>
+                <option value="system">系統</option>
+                <option value="vd">VD</option>
+                <option value="section">路段</option>
+                <option value="rms">RMS</option>
+              </select>
+              <select class="form-select form-select-sm w-auto" id="inc-type" aria-label="種類"><option value="">全部種類</option></select>
+              <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" id="inc-short">
+                <label class="form-check-label small" for="inc-short">隱藏 5 分鐘以下</label>
+              </div>
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="inc-csv"><i class="bi bi-filetype-csv" aria-hidden="true"></i> 下載 CSV</button>
+            </div>
+          </div>
+          <div class="card-body p-0">
+            <div class="vdq-table-wrap">
+              <table class="table table-sm table-hover mb-0 vdq-table">
+                <thead><tr><th>來源</th><th>種類</th><th>開始</th><th>結束</th><th class="text-end">持續</th><th class="text-end">次數</th><th>原因</th></tr></thead>
+                <tbody id="inc-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title fs-6 mb-0">每日統計</h3>
+            <span class="small text-secondary ms-2">有資料時間比例＝資料時間落後不超過門檻的時間佔比（停機、抓不到、來源沒更新都算沒有）</span></div>
+          <div class="card-body p-0">
+            <div class="vdq-table-wrap">
+              <table class="table table-sm table-hover mb-0 vdq-table">
+                <thead><tr><th>日期</th><th>來源</th><th class="text-end">抓取</th><th class="text-end">成功</th><th class="text-end">沒變</th><th class="text-end">部分</th><th class="text-end">失敗</th><th class="text-end">拒收</th><th class="text-end">寫入失敗</th><th class="text-end">新資料期數</th><th class="text-end">中斷</th><th class="text-end">有資料時間比例</th></tr></thead>
+                <tbody id="day-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script nonce="__CSP_NONCE__" src="/vendor/bootstrap-5.3.8/js/bootstrap.bundle.min.js"></script>
+<script nonce="__CSP_NONCE__" src="/vendor/adminlte-4.10.0/js/adminlte.min.js"></script>
+<script nonce="__CSP_NONCE__" src="/vendor/flatpickr-4.6.13/flatpickr.min.js"></script>
+<script nonce="__CSP_NONCE__" src="/vendor/flatpickr-4.6.13/l10n/zh-tw.js"></script>
+<script nonce="__CSP_NONCE__" type="module" src="/js/feedstatus.js"></script>
+</body>
+</html>
