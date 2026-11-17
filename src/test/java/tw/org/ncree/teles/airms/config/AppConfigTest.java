@@ -43,6 +43,30 @@ class AppConfigTest {
   }
 
   @Test
+  void viewIsOptionalAndValidated() throws Exception {
+    JsonObject j = example();
+    AppConfig.View none = new AppConfig.View(26, false, false, false, false);
+    assertEquals(none, AppConfig.parse(j).view());             // 範本：26、都不加粗
+    j.remove("view");                                          // 舊的 config.json 沒有 view 區塊
+    assertEquals(none, AppConfig.parse(j).view());
+    j.put("view", new JsonObject().put("rampRateFontSize", 24).put("rampRateBold", true).put("rampRate3Bold", true));
+    assertEquals(new AppConfig.View(24, true, false, true, false), AppConfig.parse(j).view());
+    j.put("view", new JsonObject().put("rampRate2Bold", true).put("rampOutsideBold", true));
+    assertEquals(new AppConfig.View(26, false, true, false, true), AppConfig.parse(j).view());
+    j.put("view", new JsonObject().put("rampRateBold", "true").put("rampRateFontSize", 40)
+        .put("rampRate2Bold", 1).put("rampRate3Bold", "no").put("rampOutsideBold", "yes"));
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> AppConfig.parse(j));
+    for (String k : java.util.List.of("view.rampRateBold", "view.rampRate2Bold", "view.rampRate3Bold",
+        "view.rampOutsideBold")) {
+      assertTrue(e.getMessage().contains(k + " 必須是 true 或 false"), k);
+    }
+    assertTrue(e.getMessage().contains("view.rampRateFontSize 必須介於 12～32"));
+    j.put("view", "bold");
+    e = assertThrows(IllegalArgumentException.class, () -> AppConfig.parse(j));
+    assertTrue(e.getMessage().contains("view 必須是物件"));
+  }
+
+  @Test
   void airmsDeviceIsOptionalAndValidated() throws Exception {
     JsonObject j = example();
     j.remove("airmsDevice");

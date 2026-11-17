@@ -109,9 +109,23 @@ body.view-page {
   text-decoration: none;
 }
 
+.view-version {
+  color: #ffe600;
+  font-size: 0.85rem;
+  font-weight: 600;
+  opacity: 0.85;
+  margin-left: -0.35rem;
+}
+
 .view-title {
   font-size: 1.1rem;
   font-weight: 600;
+}
+
+.brand-version {
+  margin-left: 0.5rem;
+  font-size: 0.8rem;
+  opacity: 0.7;
 }
 
 .view-interval {

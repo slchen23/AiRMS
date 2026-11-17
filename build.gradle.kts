@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "tw.org.ncree.teles.airms"
-version = "0.5.0"
+version = "2.0.0"
 
 repositories {
   mavenCentral()
@@ -57,7 +57,7 @@ tasks.withType<JavaCompile> {
   options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-serial", "-Xlint:-processing"))
 }
 
-// 打包檔名帶版本：build/libs/airms-<version>-fat.jar（例如 airms-0.3.0-fat.jar）。
+// 打包檔名帶版本：build/libs/airms-<version>-fat.jar（例如 airms-2.0.0-fat.jar）。
 // 版本號只改上面的 version；程式從 jar 的 Implementation-Version 讀，啟動 log 與 service_run 都會記。
 tasks.withType<ShadowJar> {
   archiveBaseName.set("airms")

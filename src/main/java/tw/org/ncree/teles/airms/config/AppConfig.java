@@ -29,6 +29,7 @@ public record AppConfig(
     Backup backup,
     AirmsDevice airmsDevice,
     Path networkFile,
+    View view,
     List<String> notices) {
 
   public static final int SUPPORTED_SCHEMA_VERSION = 1;
@@ -74,6 +75,16 @@ public record AppConfig(
    * responseTimeoutMs 為連上後等設備回覆的上限。
    */
   public record AirmsDevice(String host, int port, int connectTimeoutMs, int responseTimeoutMs) { }
+
+  /**
+   * 路網圖顯示（即時監視、AiRMS 控制、路網路段頁）的匝道圓圈：
+   * rampRateFontSize：只有一台 RMS 的圓圈數字大小，預設 26（圓圈直徑 46），三位數以上最大 20 才不會碰到圓邊；
+   * 分成二格、三格的字大小固定。
+   * 加粗（預設都是 false）：rampRateBold 一格、rampRate2Bold 二格、rampRate3Bold 三格的數字再加同色描邊變得更粗；
+   * rampOutsideBold 範圍外的「外」字改粗體。
+   */
+  public record View(int rampRateFontSize, boolean rampRateBold, boolean rampRate2Bold, boolean rampRate3Bold,
+                     boolean rampOutsideBold) { }
 
   public Feed feed(FeedKind kind) {
     return feeds.stream().filter(f -> f.kind() == kind).findFirst()
@@ -185,12 +196,31 @@ public record AppConfig(
     Object networkFile = json.getValue("networkFile");
     if (networkFile != null && !(networkFile instanceof String)) errors.add("networkFile 必須是檔案路徑文字");
     Path network = networkFile instanceof String s && !s.isBlank() ? Path.of(s.trim()) : null;
+    View view = parseView(json.getValue("view"), errors);
 
     if (!errors.isEmpty()) {
       throw new IllegalArgumentException("設定檔有誤：\n- " + String.join("\n- ", errors));
     }
     return new AppConfig(mode, httpCfg, Path.of(secrets), storageCfg, feedHttp, xmlLimits, List.copyOf(feedList), retention,
-        backup, airms, network, List.copyOf(notices));
+        backup, airms, network, view, List.copyOf(notices));
+  }
+
+  /** view 區塊選填；舊的 config.json 沒有這個區塊時全部用預設值。 */
+  private static View parseView(Object value, List<String> errors) {
+    if (value != null && !(value instanceof JsonObject)) errors.add("view 必須是物件");
+    JsonObject v = value instanceof JsonObject o ? o : new JsonObject();
+    return new View(intIn(v, "rampRateFontSize", 26, 12, 32, "view.rampRateFontSize", errors),
+        flag(v, "rampRateBold", "view.rampRateBold", errors),
+        flag(v, "rampRate2Bold", "view.rampRate2Bold", errors),
+        flag(v, "rampRate3Bold", "view.rampRate3Bold", errors),
+        flag(v, "rampOutsideBold", "view.rampOutsideBold", errors));
+  }
+
+  /** 選填的 true／false，不填為 false。 */
+  private static boolean flag(JsonObject o, String key, String name, List<String> errors) {
+    Object value = o.getValue(key);
+    if (value != null && !(value instanceof Boolean)) errors.add(name + " 必須是 true 或 false");
+    return Boolean.TRUE.equals(value);
   }
 
   private static AirmsDevice parseAirmsDevice(Object value, List<String> errors) {

@@ -1,6 +1,6 @@
 // 共用版面（AdminLTE 4）：上方列、左側選單、頁尾。各頁在 <div class="app-wrapper"> 裡只放 <main>，
 // 載入時同步插入版面（在 AdminLTE 初始化之前），登入狀態取得後再補上使用者選單與管理選單。
-import { api, h, icon, isAnalysis, loadMe, ROLE_LABEL } from './common.js';
+import { api, appVersion, h, icon, isAnalysis, loadMe, ROLE_LABEL } from './common.js';
 
 const MENU = [
   { key: 'home', href: '/index.html', icon: 'house', label: '首頁' },
@@ -54,7 +54,8 @@ export function renderShell(active) {
     })];
   const sidebar = h('aside', { class: 'app-sidebar bg-body-secondary shadow', 'data-bs-theme': 'dark' },
     h('div', { class: 'sidebar-brand' },
-      h('a', { href: '/index.html', class: 'brand-link' }, h('span', { class: 'brand-text' }, 'AiRMS'))),
+      h('a', { href: '/index.html', class: 'brand-link' }, h('span', { class: 'brand-text' }, 'AiRMS'),
+        appVersion() ? h('span', { class: 'brand-version' }, `Version ${appVersion()}`) : null)),
     h('div', { class: 'sidebar-wrapper' },
       h('nav', { class: 'mt-2' },
         h('ul', { class: 'nav sidebar-menu flex-column', 'data-lte-toggle': 'treeview', role: 'navigation',
@@ -62,7 +63,7 @@ export function renderShell(active) {
         MENU.map((m) => menuItem(m, active)), adminItems))));
 
   const footer = h('footer', { class: 'app-footer' },
-    h('span', null, '匝道儀控監控系統 AiRMS'),
+    h('span', null, '匝道儀控監控系統 AiRMS', appVersion() ? ` Version ${appVersion()}` : ''),
     h('span', { class: 'float-end d-none d-sm-inline text-secondary' }, '時間皆為台灣時間'));
 
   wrapper.prepend(header, sidebar);

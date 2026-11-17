@@ -6,6 +6,7 @@ import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import tw.org.ncree.teles.airms.auth.AuthService;
 import tw.org.ncree.teles.airms.auth.Permission;
+import tw.org.ncree.teles.airms.config.AppConfig;
 import tw.org.ncree.teles.airms.settings.SettingsService;
 import tw.org.ncree.teles.airms.view.LiveViewService;
 import tw.org.ncree.teles.airms.view.RampService;
@@ -21,19 +22,32 @@ final class ViewApi {
   private final RampService ramps;
   private final LiveViewService live;
   private final SettingsService settings;
+  private final AppConfig.View display;
 
-  ViewApi(RampService ramps, LiveViewService live, SettingsService settings) {
+  ViewApi(RampService ramps, LiveViewService live, SettingsService settings, AppConfig.View display) {
     this.ramps = ramps;
     this.live = live;
     this.settings = settings;
+    this.display = display;
   }
 
   void mount(Router router) {
     router.route("/api/view/*").handler(this::guard);
-    // 套用「路網匝道」管理頁修改（隱藏、RMS 代碼）後的路網；圖例文字依系統設定的速度分級門檻
+    // 套用「路網匝道」管理頁修改（隱藏、RMS 代碼）後的路網；圖例文字依系統設定的速度分級門檻；
+    // display 為 config.json 的 view 區塊（匝道圓圈數字的大小、要不要再加粗）
     router.get("/api/view/network").handler(ctx ->
-        Http.json(ctx, 200, withLegend(ramps.effectiveNetwork(), settings.speedSteps())));
+        Http.json(ctx, 200, withLegend(ramps.effectiveNetwork(), settings.speedSteps())
+            .put("display", displayJson(display))));
     router.get("/api/view/live").handler(ctx -> Http.respond(ctx, live.current(), j -> Http.json(ctx, 200, j)));
+  }
+
+  static JsonObject displayJson(AppConfig.View v) {
+    return new JsonObject()
+        .put("rampRateFontSize", v.rampRateFontSize())
+        .put("rampRateBold", v.rampRateBold())
+        .put("rampRate2Bold", v.rampRate2Bold())
+        .put("rampRate3Bold", v.rampRate3Bold())
+        .put("rampOutsideBold", v.rampOutsideBold());
   }
 
   /** 圖例文字換成目前門檻（顏色不變）；不修改傳入的物件。 */

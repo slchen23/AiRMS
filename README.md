@@ -24,9 +24,10 @@
 4. 憑證密碼也可以改用環境變數 `AIRMS_TLS_KEYSTORE_PASSWORD`（優先於 secrets.json）。
 5. **執行**（工作目錄必須是專案資料夾）：
    - 開發：`gradlew run`
-   - 打包：`gradlew shadowJar` → `build/libs/airms-<版本>-fat.jar`（例如 `airms-0.5.0-fat.jar`），執行
-     `java -Duser.timezone=Asia/Taipei -jar build\libs\airms-0.5.0-fat.jar`
-   - 版本號只改 `build.gradle.kts` 的 `version`；啟動完成的 log「AiRMS 0.5.0 已啟動…」與 `service_run` 表都會記錄版本
+   - 打包：`gradlew shadowJar` → `build/libs/airms-<版本>-fat.jar`（例如 `airms-2.0.0-fat.jar`），執行
+     `java -Duser.timezone=Asia/Taipei -jar build\libs\airms-2.0.0-fat.jar`
+   - 版本號只改 `build.gradle.kts` 的 `version`；啟動完成的 log「AiRMS 2.0.0 已啟動…」與 `service_run` 表都會記錄版本，
+     頁面（登入頁、即時監視、AiRMS 控制、資料查詢的標題旁、其他頁左上與頁尾）也會顯示「Version 2.0.0」
 6. **建立第一個管理者**：第一次啟動時 log 會印出一組設定碼，30 分鐘內打開
    `https://localhost:8081/setup.html` 輸入設定碼並設定管理者帳號密碼（沒有預設帳密）。
 7. 首頁 `https://localhost:8081/`（同一台電腦也可用 `https://127.0.0.1:8081/`；其他電腦用 `https://<主機名稱>:8081/`，啟動 log 會列出）
@@ -122,6 +123,7 @@ gradlew test
 | `backup.*` | 是否備份到外接硬碟、備份位置、每天幾點；測試機設 `enabled: false`（見 `docs/STORAGE.md`） |
 | `storage.minFreePercent` | 資料目錄所在磁碟剩餘空間低於這個百分比時，首頁顯示警告（預設 15） |
 | `airmsDevice`（選填） | AiRMS 設備的預設 IP／port（系統設定頁可改）與連線、回覆逾時；範本 `host` 空白＝未設定。開發時可用 `tools/airms-sim` 模擬器（見 `docs/P4.md`） |
+| `view.*`（選填） | 路網圖匝道圓圈的字：`rampRateFontSize` 只有一台 RMS 的圓圈數字大小（預設 26，可設 12～32；三位數以上最大 20 才不會碰到圓邊；二格、三格的字大小固定）。加粗（預設都是 `false`）：`rampRateBold` 一格、`rampRate2Bold` 二格、`rampRate3Bold` 三格的數字（`true` 再加同色描邊更粗）、`rampOutsideBold` 範圍外的「外」字（`true` 改粗體） |
 | `networkFile`（選填） | 路網設定檔路徑；不填用程式內建的 `network/network.json`。增減匝道見 `docs/P3.md`；只是隱藏匝道圈或改 RMS 代碼，用管理選單「路網匝道」頁即可 |
 
 設定檔修改後需重新啟動才生效；設定有誤時程式會列出所有錯誤並停止。

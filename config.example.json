@@ -72,5 +72,12 @@
     "port": 9876,
     "connectTimeoutMs": 2000,
     "responseTimeoutMs": 5000
+  },
+  "view": {
+    "rampRateFontSize": 26,
+    "rampRateBold": false,
+    "rampRate2Bold": false,
+    "rampRate3Bold": false,
+    "rampOutsideBold": false
   }
 }

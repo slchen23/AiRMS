@@ -55,7 +55,7 @@ public final class WebServer {
     router.get("/api/health").handler(ctx -> health(ctx, app));
     authApi.mount(router);
     new AdminApi(app.auth(), app.settings(), app.ramps(), app.liveView(), app.network(), app.clock()::millis).mount(router);
-    new ViewApi(app.ramps(), app.liveView(), app.settings()).mount(router);
+    new ViewApi(app.ramps(), app.liveView(), app.settings(), app.config().view()).mount(router);
     new ControlApi(app.airms(), app.clock()::millis, app.config().analysis()).mount(router);
     new QueryApi(app.export(), app.ramps()::effectiveNetwork, app.auth(), app.feedHealth()).mount(router);
     new VdQueryApi(app.vdQuery(), app.ramps()::effectiveNetwork, app.auth()).mount(router);
@@ -242,10 +242,16 @@ public final class WebServer {
         .end(page.replace(NONCE_PLACEHOLDER, (String) ctx.get(NONCE_KEY)));
   }
 
+  /** 頁面上顯示的版本號（同舊系統標題的「Version 1.3.3」）；只留安全的字元。 */
+  private static final String VERSION_ATTR = " data-version=\""
+      + tw.org.ncree.teles.airms.MainVerticle.APP_VERSION.replaceAll("[^0-9A-Za-z._+-]", "") + "\"";
+
   /** 讀 classpath 的 webroot 頁面；不存在回空字串交給後面的 404。檔名已由路由的正規式限制。 */
   private static String loadPage(String file) {
     try (InputStream in = WebServer.class.getClassLoader().getResourceAsStream("webroot/" + file)) {
-      return in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      // 版本號放在 <html data-version>，由 common.js 填到頁首／頁尾（直接開檔案時沒有，就不顯示）
+      return in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8)
+          .replaceFirst("<html lang=\"zh-Hant-TW\">", "<html lang=\"zh-Hant-TW\"" + VERSION_ATTR + ">");
     } catch (IOException e) {
       log.warn("讀取頁面失敗：{}", file);
       return "";

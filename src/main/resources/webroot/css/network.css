@@ -17,13 +17,24 @@
 
 .net-name { fill: #ffe600; }
 .net-km { fill: #fff; }
-.net-label.is-service .net-name { fill: #c9c9c9; }
+/* 服務區與交流道同色（同舊系統） */
 
 .ramp-circle { fill: #fff; stroke: #000; stroke-width: 1.5; }
 .ramp-split { stroke: #555; stroke-width: 1.5; }
 .ramp-rate { fill: #e00000; }
 .ramp-rate.is-down { fill: #000; }
+/* 加粗（config.json 的 view.ramp*Bold 為 true 時）：數字本來就是粗體，再加同色描邊（描邊畫在字的下層，不會糊掉）；
+   二格、三格的字小，描邊跟著細一點。「外」字本來是一般字重，加粗＝改粗體。 */
+.net-rate-bold .ramp-rate.is-single,
+.net-rate2-bold .ramp-rate.is-cells2,
+.net-rate3-bold .ramp-rate.is-cells3 { stroke: #e00000; stroke-width: 1.2; paint-order: stroke; stroke-linejoin: round; }
+.net-rate2-bold .ramp-rate.is-cells2 { stroke-width: 0.8; }
+.net-rate3-bold .ramp-rate.is-cells3 { stroke-width: 0.7; }
+.net-rate-bold .ramp-rate.is-single.is-down,
+.net-rate2-bold .ramp-rate.is-cells2.is-down,
+.net-rate3-bold .ramp-rate.is-cells3.is-down { stroke: #000; }
 .ramp-outside { fill: #8c8c8c; }
+.net-outside-bold .ramp-outside { font-weight: bold; }
 .ramp-hit { fill: transparent; }
 .ramp-plain .ramp-circle { fill: #fff; }
 

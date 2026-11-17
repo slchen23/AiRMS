@@ -6,6 +6,11 @@ const NS = 'http://www.w3.org/2000/svg';
 const FONT = 'Microsoft JhengHei, Noto Sans TC, PingFang TC, sans-serif';
 const CHAR_H = 26;
 const RADIUS = 23;
+// 單一圓圈的字：大小由 config.json 的 view.rampRateFontSize 決定（預設 26；原本 21），三位數以上最大 20
+// 才不會碰到圓邊；分成二格、三格的字大小固定。一格／二格／三格的數字、「外」字要不要加粗由 view.ramp*Bold 決定
+// （見 renderNetwork，在 svg 加 class，樣式在 network.css）。
+const SINGLE_SIZE_DEFAULT = 26;
+const SINGLE_SIZE_LONG = 20;
 
 /** 設備代碼統一用 NFKC 比對：來源資料有時用相容字（例如「北」U+F963）。 */
 export function normId(id) {
@@ -71,33 +76,72 @@ function verticalTokens(name) {
   return tokens;
 }
 
+/** 交流道名稱一律排滿 4 個字的位置（同舊系統）：2 個字放頭尾、3 個字平均分開、4 個字照排。 */
+const SLOTS = 4;
+const NAME_SIZE = 24;
+
+/** n 個字平均排在 4 格的高度（或寬度）內，每個字的位置以格為單位（第一個字 0、最後一個字 3）。 */
+function slotPositions(n) {
+  if (n <= 1) return [0];
+  return Array.from({ length: n }, (_, i) => i * (SLOTS - 1) / (n - 1));
+}
+
+/** 直書一欄：tokens 平均排在從 y 開始的 4 格高度內；超過 4 個字時字縮小，仍在同樣高度內。 */
+function verticalColumn(x, y, tokens, size, step) {
+  const fs = tokens.length > SLOTS ? Math.round(size * 0.75) : size;
+  const t = el('text', { x, y, 'text-anchor': 'middle', 'font-size': fs, 'font-family': FONT,
+    class: 'net-name', 'dominant-baseline': 'hanging' });
+  const pos = slotPositions(tokens.length);
+  tokens.forEach((tok, i) => {
+    // 括號內容（例如「(北)」）合成一格，字小一點
+    t.append(el('tspan', { x, y: (y + pos[i] * step).toFixed(1), 'font-size': tok.length > 1 ? fs * 0.7 : null }, tok));
+  });
+  return t;
+}
+
+/**
+ * 交流道名稱（同舊系統的排法）：
+ * - 直書（橫向路線下方）：名稱排滿 4 個字的高度，例如「大　　林」頭尾各一字；服務區分兩欄，右欄地名、左欄「服務區」；
+ *   里程在下方固定位置。
+ * - 橫書（直向路線旁）：名稱排滿 4 個字的寬度，例如「快　官 202K」，里程對齊成一欄。
+ */
 function labelGroup(node) {
   const lab = node.label;
   const g = el('g', { class: `net-label${node.service ? ' is-service' : ''}` });
   if (lab.layout === 'v') {
-    const tokens = verticalTokens(node.name);
-    const small = node.service || tokens.length > 4;
-    const size = small ? 18 : 24;
-    const step = small ? 19 : CHAR_H;
-    const name = el('text', { x: lab.x, y: lab.y, 'text-anchor': 'middle', 'font-size': size, 'font-family': FONT,
-      class: 'net-name', 'dominant-baseline': 'hanging' });
-    tokens.forEach((t, i) => {
-      name.append(el('tspan', { x: lab.x, dy: i === 0 ? 0 : step, 'font-size': t.length > 1 ? size * 0.7 : null }, t));
-    });
-    g.append(name);
-    g.append(el('text', { x: lab.x, y: lab.y + 4 * CHAR_H + 20, 'text-anchor': 'middle', 'font-size': 22,
+    if (node.service && /服務區$/.test(node.name) && node.name.length > 3) {
+      // 直書由右到左：右欄「西螺」、左欄「服務區」
+      const place = verticalTokens(node.name.slice(0, -3));
+      const half = NAME_SIZE / 2 + 1;
+      g.append(verticalColumn(lab.x + half, lab.y, place, NAME_SIZE, CHAR_H),
+        verticalColumn(lab.x - half, lab.y, ['服', '務', '區'], NAME_SIZE, CHAR_H));
+    } else {
+      g.append(verticalColumn(lab.x, lab.y, verticalTokens(node.name), NAME_SIZE, CHAR_H));
+    }
+    g.append(el('text', { x: lab.x, y: lab.y + SLOTS * CHAR_H + 20, 'text-anchor': 'middle', 'font-size': 22,
       'font-family': FONT, class: 'net-km', 'dominant-baseline': 'hanging' }, node.km));
   } else {
-    const t = el('text', { x: lab.x, y: lab.y, 'text-anchor': lab.anchor || 'start', 'font-size': 24,
+    // 中文字寬固定為 1 個字高，用 dx 把字分開：名稱一律佔 4 個字寬，里程才會對齊成一欄
+    const chars = [...node.name];
+    const t = el('text', { x: lab.x, y: lab.y, 'text-anchor': lab.anchor || 'start', 'font-size': NAME_SIZE,
       'font-family': FONT, 'dominant-baseline': 'central' });
-    t.append(el('tspan', { class: 'net-name' }, node.name), el('tspan', { class: 'net-km', dx: 10 }, node.km));
+    const n = chars.length;
+    const gap = n > 1 && n < SLOTS ? (SLOTS - n) * NAME_SIZE / (n - 1) : 0;
+    chars.forEach((c, i) => t.append(el('tspan', { class: 'net-name', dx: i > 0 && gap ? gap : null }, c)));
+    t.append(el('tspan', { class: 'net-km', dx: 10 }, node.km));
     g.append(t);
   }
   return g;
 }
 
-/** 梅花形國道標誌。 */
+/** 國道標誌：用舊系統的梅花圖（img/shield-1.png、shield-3.png）；沒有圖的國道畫簡單的梅花。 */
+const SHIELD_IMAGES = new Set(['1', '3']);
+
 function shield(freeway, x, y, size) {
+  if (SHIELD_IMAGES.has(String(freeway))) {
+    return el('image', { class: 'net-shield', href: `/img/shield-${freeway}.png`, x, y, width: size, height: size },
+      title(`國道${freeway}號`));
+  }
   const g = el('g', { class: 'net-shield', transform: `translate(${x + size / 2},${y + size / 2})` });
   const r = size * 0.27;
   const d = size * 0.24;
@@ -135,13 +179,13 @@ function selectMark(x, y, r) {
  * RMS 圓圈：單一、切 2 格（左右）、切 3 格（上、左下、右下）。
  * sel 不為 null 時（資料下載頁）每一格可點選：格子代碼為「匝道代碼#第幾格」，沒有 RMS 的匝道算 1 格；「外」不能選。
  */
-function rampCircle(node, dir, ramp, rmsCells, sel) {
+function rampCircle(node, dir, ramp, rmsCells, sel, rateSize) {
   const label = `${node.name}（${dir === 'S' ? '南下' : '北上'}）`;
   const g = el('g', { class: `ramp ramp-${ramp.kind}`, transform: `translate(${ramp.x},${ramp.y})` });
   g.append(el('circle', { class: 'ramp-circle', cx: 0, cy: 0, r: RADIUS }));
   if (ramp.kind === 'outside') {
     g.append(el('text', { class: 'ramp-outside', x: 0, y: 1, 'text-anchor': 'middle', 'dominant-baseline': 'central',
-      'font-size': 24, 'font-family': FONT }, '外'));
+      'font-size': 24, 'font-family': FONT }, '外'));  // 加粗見 .net-outside-bold
     g.append(title(`${label}：範圍外，無儀控`));
     return g;
   }
@@ -161,18 +205,19 @@ function rampCircle(node, dir, ramp, rmsCells, sel) {
   const ids = ramp.rms;
   let cells;
   if (ids.length === 1) {
-    cells = [{ x: 0, y: 0, size: 21 }];
+    cells = [{ x: 0, y: 0, size: rateSize, single: true, cls: 'is-single' }];
   } else if (ids.length === 2) {
     g.append(el('line', { class: 'ramp-split', x1: 0, y1: -RADIUS, x2: 0, y2: RADIUS }));
-    cells = [{ x: -11, y: 0, size: 15 }, { x: 11, y: 0, size: 15 }];
+    cells = [{ x: -11, y: 0, size: 15, cls: 'is-cells2' }, { x: 11, y: 0, size: 15, cls: 'is-cells2' }];
   } else {
     g.append(el('line', { class: 'ramp-split', x1: -RADIUS, y1: 0, x2: RADIUS, y2: 0 }));
     g.append(el('line', { class: 'ramp-split', x1: 0, y1: 0, x2: 0, y2: RADIUS }));
-    cells = [{ x: 0, y: -11, size: 14 }, { x: -10, y: 10, size: 13 }, { x: 10, y: 10, size: 13 }];
+    cells = [{ x: 0, y: -11, size: 14, cls: 'is-cells3' }, { x: -10, y: 10, size: 13, cls: 'is-cells3' },
+      { x: 10, y: 10, size: 13, cls: 'is-cells3' }];
   }
   ids.forEach((id, i) => {
     const c = cells[Math.min(i, cells.length - 1)];
-    const text = el('text', { class: 'ramp-rate', x: c.x, y: c.y + 1, 'text-anchor': 'middle',
+    const text = el('text', { class: `ramp-rate ${c.cls}`, x: c.x, y: c.y + 1, 'text-anchor': 'middle',
       'dominant-baseline': 'central', 'font-size': c.size, 'font-weight': 'bold', 'font-family': FONT }, '');
     const t = title(`${label}\n${id}\n尚未取得資料`);
     // 每格一個透明熱區，滑鼠移上去看該台 RMS 的詳細狀態
@@ -180,7 +225,7 @@ function rampCircle(node, dir, ramp, rmsCells, sel) {
       y: c.y - (ids.length === 3 && i === 0 ? 11 : ids.length === 3 ? 10 : RADIUS),
       width: ids.length === 1 ? RADIUS * 2 : 22, height: ids.length === 3 ? (i === 0 ? 22 : 20) : RADIUS * 2 }, t);
     g.append(text, hit);
-    rmsCells.set(normId(id), { text, title: t, label, id });
+    rmsCells.set(normId(id), { text, title: t, label, id, single: Boolean(c.single), size: c.size });
     if (sel) {
       const cellId = `${ramp.key}#${i}`;
       const mark = selectMark(c.x, c.y, ids.length === 1 ? 13 : ids.length === 2 ? 8 : 6.5);
@@ -316,6 +361,13 @@ export function renderNetwork(svg, net, opts = {}) {
   svg.replaceChildren();
   svg.setAttribute('viewBox', `${vx} ${vy} ${vw} ${vh}`);
   svg.setAttribute('preserveAspectRatio', 'xMidYMin meet');
+  // config.json 的 view.ramp*Bold：一格／二格／三格的數字、「外」字要不要加粗（預設都不加）
+  const display = net.display || {};
+  svg.classList.toggle('net-rate-bold', Boolean(display.rampRateBold));
+  svg.classList.toggle('net-rate2-bold', Boolean(display.rampRate2Bold));
+  svg.classList.toggle('net-rate3-bold', Boolean(display.rampRate3Bold));
+  svg.classList.toggle('net-outside-bold', Boolean(display.rampOutsideBold));
+  const rateSize = Number(display.rampRateFontSize) || SINGLE_SIZE_DEFAULT;
 
   const defs = el('defs');
   const marker = el('marker', { id: 'net-arrow', viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 5, markerHeight: 5,
@@ -350,7 +402,7 @@ export function renderNetwork(svg, net, opts = {}) {
     labels.append(labelGroup(node));
     for (const [dir, ramp] of Object.entries(node.ramps || {})) {
       if (ramp.visible === false) continue;
-      ramps.append(rampCircle(node, dir, ramp, rmsCells, sel));
+      ramps.append(rampCircle(node, dir, ramp, rmsCells, sel, rateSize));
     }
   }
   svg.append(labels, ramps);
@@ -419,6 +471,10 @@ export function renderNetwork(svg, net, opts = {}) {
         if (!cell) continue;
         seen.add(key);
         cell.text.textContent = r.display;
+        if (cell.single) {
+          const long = String(r.display ?? '').length >= 3;
+          cell.text.setAttribute('font-size', long ? Math.min(SINGLE_SIZE_LONG, cell.size) : cell.size);
+        }
         cell.text.classList.toggle('is-down', r.status !== '0');
         cell.title.textContent = `${cell.label}\n${cell.id}\n顯示：${r.display || '（空白）'}　原始：${r.rate ?? '無'}\n`
           + `通訊：${r.status === '0' ? '正常' : `異常（${r.status ?? '無'}）`}　模式：${r.mode ?? '無'}`;

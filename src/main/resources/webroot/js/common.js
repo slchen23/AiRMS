@@ -72,6 +72,19 @@ export function isAnalysis() {
   return analysisMode;
 }
 
+/** 程式版本（伺服器放在 <html data-version>）；直接開檔案時是空字串。 */
+export function appVersion() {
+  return document.documentElement.dataset.version || '';
+}
+
+// 頁首、頁尾標有 data-app-version 的地方顯示「Version 2.0.0」（同舊系統標題）；沒有版本就維持隱藏
+for (const el of document.querySelectorAll('[data-app-version]')) {
+  const v = appVersion();
+  if (!v) continue;
+  el.textContent = `Version ${v}`;
+  el.classList.remove('d-none');
+}
+
 export function setCsrfToken(token) {
   csrfToken = token;
 }
