@@ -25,16 +25,17 @@ class AppConfigTest {
     assertTrue(c.http().tlsEnabled());
     assertEquals(3, c.feeds().size());
     assertEquals(60, c.feed(FeedKind.VD).intervalSeconds());
-    assertEquals(30, c.retention().rawXmlDays());
-    assertEquals(12, c.retention().vdMonths());
-    assertEquals(25, c.retention().sectionMonths());
-    assertEquals(25, c.retention().rmsMonths());
+    assertEquals(7, c.retention().rawXmlDays());
+    assertEquals(3, c.retention().vdMonths());
+    assertEquals(3, c.retention().sectionMonths());
+    assertEquals(3, c.retention().rmsMonths());
     assertEquals(3, c.retention().feedLogMonths());
     assertEquals(90, c.retention().logDays());
     assertFalse(c.backup().enabled());           // 範本預設不備份（測試機）
     assertEquals(java.time.LocalTime.of(2, 0), c.backup().dailyAt());
     assertEquals(30, c.backup().coreKeep());
-    assertEquals(15, c.storage().minFreePercent());
+    assertEquals(20, c.storage().cleanupFreePercent());
+    assertEquals(10, c.storage().emergencyFreePercent());
     assertTrue(c.notices().isEmpty());
     assertEquals("", c.airmsDevice().host());     // 範本不放設備位址，在系統設定頁或 config.json 填
     assertEquals(9876, c.airmsDevice().port());
@@ -148,6 +149,23 @@ class AppConfigTest {
     assertTrue(e.getMessage().contains("feeds.vd.url"));
     assertTrue(e.getMessage().contains("retention.vdMonths"));
     assertFalse(e.getMessage().contains("pw"));
+  }
+
+  @Test
+  void emergencyMustBeBelowCleanup() throws Exception {
+    JsonObject j = example();
+    j.getJsonObject("storage").put("cleanupFreePercent", 10).put("emergencyFreePercent", 10);
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> AppConfig.parse(j));
+    assertTrue(e.getMessage().contains("storage.emergencyFreePercent"));
+  }
+
+  @Test
+  void oldMinFreePercentIsIgnoredWithNotice() throws Exception {
+    JsonObject j = example();
+    j.getJsonObject("storage").put("minFreePercent", 15);
+    AppConfig c = AppConfig.parse(j);
+    assertEquals(20, c.storage().cleanupFreePercent());
+    assertTrue(c.notices().stream().anyMatch(n -> n.contains("storage.minFreePercent")));
   }
 
   @Test

@@ -46,8 +46,11 @@ public record AppConfig(
 
   public record Http(String host, int port, boolean tlsEnabled, Path keystorePath) { }
 
-  /** minFreePercent：資料目錄所在磁碟剩餘空間低於這個百分比時，首頁顯示警告。 */
-  public record Storage(Path dataDir, String volumeMarker, int minFreePercent) { }
+  /**
+   * 空間保護門檻的預設值（系統設定頁可改）：資料目錄所在磁碟剩餘空間低於 cleanupFreePercent 時首頁警告並提前刪除
+   * 已備份的舊資料；低於 emergencyFreePercent 時連未備份的也刪，仍不足就暫停寫入（見 retention.SpaceGuard）。
+   */
+  public record Storage(Path dataDir, String volumeMarker, int cleanupFreePercent, int emergencyFreePercent) { }
 
   public record FeedHttp(int connectTimeoutMs, int idleTimeoutMs, int downloadTimeoutMs, int maxBytes) { }
 
@@ -123,8 +126,16 @@ public record AppConfig(
     if (blank(dataDir)) errors.add("storage.dataDir 未設定");
     String marker = storage.getString("volumeMarker", ".airms-volume");
     if (!plainFileName(marker)) errors.add("storage.volumeMarker 必須是單純的檔名");
-    Storage storageCfg = new Storage(blank(dataDir) ? null : Path.of(dataDir), marker,
-        intIn(storage, "minFreePercent", 15, 1, 90, "storage.minFreePercent", errors));
+    if (storage.containsKey("minFreePercent")) {
+      notices.add("config.json 的 storage.minFreePercent 已不再使用（改為 cleanupFreePercent 與 emergencyFreePercent，"
+          + "見 config.example.json），已略過");
+    }
+    int cleanupPct = intIn(storage, "cleanupFreePercent", 20, 2, 90, "storage.cleanupFreePercent", errors);
+    int emergencyPct = intIn(storage, "emergencyFreePercent", 10, 1, 89, "storage.emergencyFreePercent", errors);
+    if (emergencyPct >= cleanupPct) {
+      errors.add("storage.emergencyFreePercent（" + emergencyPct + "）必須小於 storage.cleanupFreePercent（" + cleanupPct + "）");
+    }
+    Storage storageCfg = new Storage(blank(dataDir) ? null : Path.of(dataDir), marker, cleanupPct, emergencyPct);
 
     JsonObject feeds = section(json, "feeds", errors);
     JsonObject fh = feeds.getJsonObject("http", new JsonObject());
@@ -176,10 +187,10 @@ public record AppConfig(
     }
     Retention retention = new Retention(
         intIn(r, "runEveryHours", 12, 1, 168, "retention.runEveryHours", errors),
-        intIn(r, "rawXmlDays", 30, 0, 36500, "retention.rawXmlDays", errors),
-        intIn(r, "vdMonths", 12, 0, 1200, "retention.vdMonths", errors),
-        intIn(r, "sectionMonths", 25, 0, 1200, "retention.sectionMonths", errors),
-        intIn(r, "rmsMonths", 25, 0, 1200, "retention.rmsMonths", errors),
+        intIn(r, "rawXmlDays", 7, 0, 36500, "retention.rawXmlDays", errors),
+        intIn(r, "vdMonths", 3, 0, 1200, "retention.vdMonths", errors),
+        intIn(r, "sectionMonths", 3, 0, 1200, "retention.sectionMonths", errors),
+        intIn(r, "rmsMonths", 3, 0, 1200, "retention.rmsMonths", errors),
         intIn(r, "feedLogMonths", 3, 0, 1200, "retention.feedLogMonths", errors),
         intIn(r, "logDays", 90, 0, 36500, "retention.logDays", errors));
 

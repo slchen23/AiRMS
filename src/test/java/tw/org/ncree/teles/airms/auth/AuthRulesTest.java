@@ -136,6 +136,33 @@ class AuthRulesTest {
   }
 
   @Test
+  void loginThrottleLimitsConcurrentPasswordChecks() {
+    LoginThrottle t = new LoginThrottle();
+    for (int i = 0; i < LoginThrottle.MAX_IN_FLIGHT; i++) assertTrue(t.tryAcquire());
+    assertFalse(t.tryAcquire());                                        // 名額用完：拒絕，不排隊
+    t.release();
+    assertTrue(t.tryAcquire());
+  }
+
+  @Test
+  void longAuditDetailStaysValidJson() {
+    io.vertx.core.json.JsonObject small = new io.vertx.core.json.JsonObject().put("a", 1);
+    assertEquals(small.encode(), AuthLogRepository.detailJson(small));
+    assertNull(AuthLogRepository.detailJson(null));
+    // 很長、含大量需要跳脫的引號：存下來仍是合法 JSON 且不超過上限
+    io.vertx.core.json.JsonObject big = new io.vertx.core.json.JsonObject().put("text", "\"x\"".repeat(3000));
+    String stored = AuthLogRepository.detailJson(big);
+    assertTrue(stored.length() <= AuthLogRepository.DETAIL_MAX);
+    io.vertx.core.json.JsonObject back = AuthLogRepository.parseDetail(stored);
+    assertTrue(back.getBoolean("truncated"));
+    assertTrue(big.encode().startsWith(back.getString("text")));
+    // 舊版直接截斷的不完整 JSON：讀取時不丟例外
+    io.vertx.core.json.JsonObject legacy = AuthLogRepository.parseDetail("{\"before\":{\"a\":");
+    assertTrue(legacy.getBoolean("truncated"));
+    assertEquals("{\"before\":{\"a\":", legacy.getString("text"));
+  }
+
+  @Test
   void normalAccountGetsOnlyOneSession() {
     AtomicLong now = new AtomicLong(1_000_000);
     SessionRegistry r = new SessionRegistry(now::get);

@@ -407,6 +407,21 @@ public final class BackupService {
     }
   }
 
+  /** 以唯讀方式開啟要備份的月檔（與寫入連線分開）。 */
+  static Connection openSourceReadOnly(Path file) throws SQLException {
+    Properties p = new Properties();
+    p.setProperty("open_mode", "1");   // SQLITE_OPEN_READONLY
+    Connection c = DriverManager.getConnection("jdbc:sqlite:" + file.toAbsolutePath(), p);
+    try (Statement st = c.createStatement()) {
+      st.execute("PRAGMA busy_timeout=10000");
+      st.execute(tw.org.ncree.teles.airms.db.Db.TEMP_STORE_MEMORY);
+    } catch (SQLException | RuntimeException e) {
+      c.close();
+      throw e;
+    }
+    return c;
+  }
+
   /** 以唯讀方式開啟副本：quick_check 必須是 ok，application_id 必須相符。 */
   static void verifyCopy(Path file, int appId) throws SQLException {
     Properties p = new Properties();
@@ -453,20 +468,27 @@ public final class BackupService {
     return chain;
   }
 
-  /** 複製一個已結束的月檔；舊月份（上上個月以前）用完就關閉連線。 */
+  /**
+   * 複製一個已結束的月檔；舊月份（上上個月以前）用完就關閉連線。
+   * 另開一條唯讀連線、在備份自己的執行緒上做 VACUUM INTO，不佔該系列唯一的寫入執行緒：
+   * VD 月檔可達數 GB，複製要好幾分鐘，期間當月的寫入與即時監視的斷面查詢不必排隊等待。
+   * WAL 模式下讀取不擋寫入，副本是開始複製那一刻的一致快照。
+   */
   private Future<Long> backupMonth(MonthlyStore store, YearMonth m, YearMonth current) {
     Series s = store.series();
     Path dir = target().resolve("db").resolve(s.key());
     Path finalFile = dir.resolve(s.fileName(m));
     Path tmp = dir.resolve(s.fileName(m) + ".tmp");
+    Path source = store.file(m);
     Future<Long> f = worker.executeBlocking(() -> {
       Files.createDirectories(dir);
       Files.deleteIfExists(tmp);
-      return null;
-    }, true).compose(v -> store.read(m, c -> {
-      vacuumInto(c, tmp);
+      if (!Files.isRegularFile(source)) return null;   // 檔案已不存在（剛被刪除）
+      try (Connection c = openSourceReadOnly(source)) {
+        vacuumInto(c, tmp);
+      }
       return Boolean.TRUE;
-    })).compose(ok -> {
+    }, true).compose(ok -> {
       if (ok == null) return Future.succeededFuture(-1L);   // 檔案已不存在（剛被刪除）
       return worker.executeBlocking(() -> {
         verifyCopy(tmp, s.appId());

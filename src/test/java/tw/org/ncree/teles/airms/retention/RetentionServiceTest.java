@@ -2,6 +2,7 @@ package tw.org.ncree.teles.airms.retention;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.vertx.core.Future;
@@ -56,19 +57,26 @@ class RetentionServiceTest {
         Files.createDirectories(data.resolve("db").resolve(s.key()));
         stores.put(s, new MonthlyStore(vertx, s, data.resolve("db").resolve(s.key())));
       }
-      AppConfig config = AppConfig.parse(new JsonObject(
-          Files.readString(Path.of("config.example.json"), StandardCharsets.UTF_8)));
+      JsonObject json = new JsonObject(Files.readString(Path.of("config.example.json"), StandardCharsets.UTF_8));
+      // 測試用固定的保留期限，不受範本預設值（樹莓派 64 GB 用的 7 天／3 個月）影響
+      json.getJsonObject("retention").put("rawXmlDays", 30).put("vdMonths", 12).put("sectionMonths", 25)
+          .put("rmsMonths", 25);
+      AppConfig config = AppConfig.parse(json);
       settings = new SettingsService(core, config);
       await(settings.load());
     }
 
     RetentionService service(boolean backupEnabled, long nowMs) throws Exception {
+      return service(backupEnabled, nowMs, null);
+    }
+
+    RetentionService service(boolean backupEnabled, long nowMs, SpaceGuard guard) throws Exception {
       Path target = Files.createTempDirectory("airms-ret-target");
       BackupService backup = new BackupService(vertx,
           new AppConfig.Backup(backupEnabled, target, ".airms-backup", LocalTime.of(2, 0), 30), raw, core, stores,
           Clock.fixed(Instant.ofEpochMilli(nowMs), ZoneOffset.UTC));
       return new RetentionService(vertx, settings, raw, data.resolve("logs"), stores, backup, null,
-          Clock.fixed(Instant.ofEpochMilli(nowMs), ZoneOffset.UTC));
+          Clock.fixed(Instant.ofEpochMilli(nowMs), ZoneOffset.UTC), guard);
     }
 
     void day(String source, String date) throws Exception {
@@ -192,6 +200,51 @@ class RetentionServiceTest {
       assertEquals(2, await(env.service(false, now).runOnce()).getInteger("logFilesDeleted"));
       assertTrue(Files.exists(logs.resolve("airms-2026-11-04.log")));
       assertFalse(Files.exists(logs.resolve("airms-2026-08-08.log")));
+    }
+  }
+
+  @Test
+  void guardSpaceClosesAndDeletesBackedUpMonthsAndFollowsSettings() throws Exception {
+    try (Env env = new Env()) {
+      long now = taipei(2026, 11, 28, 10, 0);
+      YearMonth jul = YearMonth.of(2026, 7);
+      env.month(Series.VD, jul);                       // forWrite：連線開著
+      env.month(Series.VD, YearMonth.of(2026, 8));
+      env.month(Series.VD, YearMonth.of(2026, 11));
+      env.done(BackupService.dbKind(Series.VD), Series.unit(jul));
+      Path julFile = env.stores.get(Series.VD).file(jul);
+      // 假磁碟：7 月檔在時剩 15%，刪掉後剩 25%
+      SpaceGuard guard = new SpaceGuard(env.data, dir -> new SpaceGuard.Usage(100, Files.exists(julFile) ? 15 : 25));
+      RetentionService service = env.service(true, now, guard);
+
+      SpaceGuard.Result r = await(service.guardSpace());
+      assertEquals(List.of(Series.VD.fileName(jul)), r.deleted());
+      assertFalse(Files.exists(julFile));
+      assertFalse(Files.exists(julFile.resolveSibling(julFile.getFileName() + "-wal")));
+      assertEquals(List.of(YearMonth.of(2026, 8), YearMonth.of(2026, 11)), env.stores.get(Series.VD).monthsOnDisk());
+
+      // 提前清除門檻改成 30%：8 月檔未備份，提前清除不刪；未低於緊急門檻，不暫停
+      await(env.settings.update(SettingsService.SPACE_CLEANUP_PERCENT, 30, "admin", now));
+      r = await(service.guardSpace());
+      assertTrue(r.deleted().isEmpty());
+      assertEquals(SpaceGuard.Level.CLEANUP, r.level());
+      assertFalse(r.paused());
+      assertTrue(env.stores.get(Series.VD).exists(YearMonth.of(2026, 8)));
+      await(service.close());
+    }
+  }
+
+  @Test
+  void spaceThresholdsMustStayOrdered() throws Exception {
+    try (Env env = new Env()) {
+      assertEquals(20, env.settings.intValue(SettingsService.SPACE_CLEANUP_PERCENT));
+      assertEquals(10, env.settings.intValue(SettingsService.SPACE_EMERGENCY_PERCENT));
+      assertThrows(java.util.concurrent.ExecutionException.class,
+          () -> await(env.settings.update(SettingsService.SPACE_EMERGENCY_PERCENT, 20, "admin", 0)));
+      assertThrows(java.util.concurrent.ExecutionException.class,
+          () -> await(env.settings.update(SettingsService.SPACE_CLEANUP_PERCENT, 5, "admin", 0)));
+      await(env.settings.update(SettingsService.SPACE_EMERGENCY_PERCENT, 15, "admin", 0));
+      assertEquals(15, env.settings.intValue(SettingsService.SPACE_EMERGENCY_PERCENT));
     }
   }
 }

@@ -8,6 +8,8 @@ import io.vertx.core.net.HostAndPort;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Set;
 import tw.org.ncree.teles.airms.auth.AuthService;
 
@@ -57,13 +59,19 @@ final class AuthApi {
           return;
         }
         String token = ctx.request().getHeader(CSRF_HEADER);
-        if (token == null || !token.equals(p.session().csrfToken())) {
+        if (!tokenMatches(token, p.session().csrfToken())) {
           Http.error(ctx, 403, "請重新整理頁面後再試");
           return;
         }
       }
     }
     ctx.next();
+  }
+
+  /** 固定時間比對，不從回應時間差洩漏 token 對了幾個字。 */
+  static boolean tokenMatches(String given, String expected) {
+    if (given == null || expected == null) return false;
+    return MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8));
   }
 
   /** Origin 的 scheme、主機、port 都要與這次請求相同（省略的 port 以 80/443 計）。 */

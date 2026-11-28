@@ -34,3 +34,4 @@ xml_raw/
 
 # 每日進度報告（本機產生，不進 git）
 daily-report/
+Claude outputs/

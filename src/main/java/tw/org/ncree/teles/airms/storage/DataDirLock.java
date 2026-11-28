@@ -43,8 +43,12 @@ public final class DataDirLock implements AutoCloseable {
             + "請先停止那一個，或讓這次執行改用別的資料目錄");
       }
       String info = "pid=" + ProcessHandle.current().pid() + " host=" + host() + " since=" + Instant.now() + "\n";
-      ch.truncate(0);
-      ch.write(ByteBuffer.wrap(info.getBytes(StandardCharsets.UTF_8)), 0);
+      try {
+        ch.truncate(0);
+        ch.write(ByteBuffer.wrap(info.getBytes(StandardCharsets.UTF_8)), 0);
+      } catch (IOException e) {
+        // 內容只是說明；磁碟已滿時寫不進去也照常啟動（鎖本身已取得），讓空間保護有機會清出空間
+      }
       return new DataDirLock(ch, l);
     } catch (IOException e) {
       if (ch != null) {

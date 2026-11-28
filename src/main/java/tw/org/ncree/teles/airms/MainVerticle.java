@@ -46,6 +46,7 @@ import tw.org.ncree.teles.airms.repo.ServiceRunRepository;
 import tw.org.ncree.teles.airms.repo.VdRepository;
 import tw.org.ncree.teles.airms.retention.RetentionService;
 import tw.org.ncree.teles.airms.retention.RetentionVerticle;
+import tw.org.ncree.teles.airms.retention.SpaceGuard;
 import tw.org.ncree.teles.airms.settings.SettingsService;
 import tw.org.ncree.teles.airms.storage.DataDirLock;
 import tw.org.ncree.teles.airms.storage.DataVolume;
@@ -171,6 +172,14 @@ public final class MainVerticle extends VerticleBase {
     } catch (java.io.IOException e) {
       log.warn("清除暫存檔失敗：{}", e.getMessage());
     }
+    // 空間保護：開資料庫之前先做一次緊急檢查，磁碟已滿時重新啟動也起得來（分析模式不刪任何檔案）
+    SpaceGuard spaceGuard = new SpaceGuard(volume.root(), SpaceGuard.FILE_STORE);
+    if (!config.analysis()) {
+      Map<Series, Path> monthlyDirs = new EnumMap<>(Series.class);
+      for (Series s : Series.values()) monthlyDirs.put(s, volume.monthlyDir(s));
+      spaceGuard.startupCheck(config.storage().cleanupFreePercent(), config.storage().emergencyFreePercent(),
+          volume.rawXmlRoot(), monthlyDirs, Clock.systemUTC().millis());
+    }
     Db core = new Db(vertx, volume.coreDb(), "airms-core-db", Db.Durability.FULL);
     Db live = Db.memory(vertx, "airms-live-db");
     Map<Series, MonthlyStore> monthly = new EnumMap<>(Series.class);
@@ -203,7 +212,7 @@ public final class MainVerticle extends VerticleBase {
         }, !config.analysis(), clock::millis);
     return new AppContext(config, clock, volume, core, live, Map.copyOf(monthly), new VdRepository(),
         archive, new FeedHttpClient(vertx, config.feedHttp()), board, settings, auth, network, liveView,
-        ramps, backup, airms, export, vdQuery, feedHealth, tlsCert);
+        ramps, backup, airms, export, vdQuery, feedHealth, tlsCert, spaceGuard);
   }
 
   /** 憑證到期提醒：啟動時與之後每天一次（長時間不重啟的機器也看得到）；首頁另外顯示。 */
@@ -251,7 +260,7 @@ public final class MainVerticle extends VerticleBase {
     }
     // log 資料夾與 log4j2.xml 的 fileName="logs/airms.log" 相同（程式工作目錄下的 logs）
     RetentionService retention = new RetentionService(vertx, app.settings(), app.volume().rawXmlRoot(), Path.of("logs"),
-        app.monthly(), app.backup(), app.vdRepository(), app.clock());
+        app.monthly(), app.backup(), app.vdRepository(), app.clock(), app.spaceGuard());
     deployments.add(vertx.deployVerticle(new RetentionVerticle(retention, app.config().retention().runEveryHours()),
         opts));
     deployments.add(vertx.deployVerticle(new BackupVerticle(app.backup(), app.clock()), opts));

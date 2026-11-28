@@ -1,6 +1,6 @@
 // 抓取狀態（內部用）：各來源什麼時段沒有抓到資料、為什麼。
 import { api, fmtTime, h, handleAuthError, isAnalysis, showAlert } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 import { createDayBar, isoOf, isoToMs } from './date-bar.js';
 
 const shell = renderShell('feedstatus');
@@ -256,11 +256,8 @@ function renderDays() {
 // ---------------------------------------------------------------- 開頁
 
 (async () => {
-  const user = await initUser(shell);
-  if (!user) {
-    location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
-    return;
-  }
+  const user = await requireUser(shell);
+  if (!user) return;
   $id('mode-badge').classList.toggle('d-none', !isAnalysis());
   bar = createDayBar($id('date-bar'), { spans: [1, 7, 30], span: 1, onChange: () => load() });
   load();

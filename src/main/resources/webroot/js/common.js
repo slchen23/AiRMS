@@ -59,7 +59,12 @@ let analysisMode = false;
 
 /** 目前登入者；未登入回傳 null。同時取得 CSRF token 與是否為分析模式。 */
 export async function loadMe() {
-  const r = await fetch('/api/auth/me', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+  let r;
+  try {
+    r = await fetch('/api/auth/me', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+  } catch (e) {
+    throw new ApiError(0, '無法連線到伺服器');
+  }
   if (!r.ok) throw new ApiError(r.status, '無法取得登入狀態');
   const j = await r.json();
   csrfToken = j.user ? j.csrfToken : null;
@@ -139,6 +144,34 @@ export async function apiDownload(url, body) {
     throw new ApiError(r.status, (j && j.error) || `系統錯誤（${r.status}）`, j);
   }
   return { blob: await r.blob(), headers: r.headers };
+}
+
+/** 頁面上方顯示「連不到伺服器」（只顯示一次）。 */
+export function showConnectionError(err) {
+  if (document.getElementById('conn-error')) return;
+  const where = document.querySelector('main') || document.body;
+  const msg = err && err.message ? err.message : '無法連線到伺服器';
+  where.prepend(h('div', { id: 'conn-error', class: 'alert alert-danger m-3', role: 'alert' },
+    `${msg}。請確認網路與伺服器狀態後重新整理頁面。`));
+}
+
+/**
+ * 需要登入的頁面開頁時呼叫：回傳登入者。未登入時轉到登入頁；連不到伺服器時在頁面上說明（不誤導去登入頁）。
+ * 這兩種情況都回傳 null，呼叫端直接結束即可。load 預設為 loadMe（同時取得 CSRF token）。
+ */
+export async function requireLogin(load = loadMe) {
+  let user;
+  try {
+    user = await load();
+  } catch (e) {
+    showConnectionError(e);
+    return null;
+  }
+  if (!user) {
+    location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
+    return null;
+  }
+  return user;
 }
 
 /** 管理頁共用：登入逾時、需要先改密碼時自動轉頁；回傳 true 表示已處理（呼叫端不必再顯示錯誤）。 */

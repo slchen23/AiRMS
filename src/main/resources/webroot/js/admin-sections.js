@@ -1,6 +1,6 @@
 // 路網路段（查看用）：來源 XML 的每一筆路段畫在圖上哪裡、目前速度分級。
 import { api, DT_LANGUAGE, fmtTime, h, handleAuthError, showAlert, toast, withBusy, $ } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 import { kmText, renderNetwork, sectionKey } from './network-svg.js';
 
 const { DataTable } = window;
@@ -229,11 +229,8 @@ async function load() {
 $('#reload').addEventListener('click', () => withBusy($('#reload'), () => load().catch(fail)));
 
 (async () => {
-  const me = await initUser(shell);
-  if (!me) {
-    location.href = '/login.html?next=/admin-sections.html';
-    return;
-  }
+  const me = await requireUser(shell);
+  if (!me) return;
   try {
     await load();
   } catch (e) {

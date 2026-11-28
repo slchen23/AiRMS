@@ -17,6 +17,7 @@ import tw.org.ncree.teles.airms.query.RmsExportService;
 import tw.org.ncree.teles.airms.query.VdQueryService;
 import tw.org.ncree.teles.airms.status.FeedHealthService;
 import tw.org.ncree.teles.airms.repo.VdRepository;
+import tw.org.ncree.teles.airms.retention.SpaceGuard;
 import tw.org.ncree.teles.airms.settings.SettingsService;
 import tw.org.ncree.teles.airms.storage.DataVolume;
 import tw.org.ncree.teles.airms.view.LiveViewService;
@@ -48,7 +49,8 @@ public record AppContext(
     RmsExportService export,
     VdQueryService vdQuery,
     FeedHealthService feedHealth,
-    TlsKeystore.Cert tlsCert) {
+    TlsKeystore.Cert tlsCert,
+    SpaceGuard spaceGuard) {
 
   public static final String USER_AGENT = "AiRMS/" + MainVerticle.APP_VERSION;
 

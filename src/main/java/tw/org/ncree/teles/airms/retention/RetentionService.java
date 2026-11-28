@@ -47,10 +47,19 @@ public final class RetentionService {
   private final VdRepository vdRepository;
   private final Clock clock;
   private final WorkerExecutor worker;
+  private final SpaceGuard guard;
 
   /** logDir：程式 log 資料夾（log4j2.xml 設定的 logs/）；null 表示不清 log。 */
   public RetentionService(Vertx vertx, SettingsService settings, Path rawXmlRoot, Path logDir,
                           Map<Series, MonthlyStore> stores, BackupService backup, VdRepository vdRepository, Clock clock) {
+    this(vertx, settings, rawXmlRoot, logDir, stores, backup, vdRepository, clock, null);
+  }
+
+  /** guard：空間保護；null 表示不做（測試用）。 */
+  public RetentionService(Vertx vertx, SettingsService settings, Path rawXmlRoot, Path logDir,
+                          Map<Series, MonthlyStore> stores, BackupService backup, VdRepository vdRepository, Clock clock,
+                          SpaceGuard guard) {
+    this.guard = guard;
     this.settings = settings;
     this.rawXmlRoot = rawXmlRoot.toAbsolutePath().normalize();
     this.logDir = logDir == null ? null : logDir.toAbsolutePath().normalize();
@@ -107,10 +116,8 @@ public final class RetentionService {
             pending++;
             continue;
           }
-          deletedFiles += deleteDir(d.dir());
+          deletedFiles += deleteDayDir(d.dir());
           deletedDays++;
-          deleteIfEmpty(d.dir().getParent());              // 月
-          deleteIfEmpty(d.dir().getParent().getParent());  // 年
         }
       }
     }
@@ -178,6 +185,45 @@ public final class RetentionService {
     return chain;
   }
 
+  /**
+   * 空間保護（每 10 分鐘）：空間足夠且沒有暫停時只量一次空間；否則讀備份紀錄、列出可刪的單位，交給 {@link SpaceGuard}。
+   */
+  public Future<SpaceGuard.Result> guardSpace() {
+    if (guard == null) return Future.succeededFuture();
+    long now = clock.millis();
+    int cleanup = settings.intValue(SettingsService.SPACE_CLEANUP_PERCENT);
+    int emergency = settings.intValue(SettingsService.SPACE_EMERGENCY_PERCENT);
+    return worker.executeBlocking(() -> guard.quiet(guard.measure(), cleanup, emergency, now), true).compose(quiet -> {
+      if (quiet) return Future.succeededFuture();
+      boolean gated = backup != null && backup.enabled();
+      Future<Set<String>> done = gated
+          ? backup.loadDone().recover(e -> {
+              // 讀不到備份紀錄時當作都沒備份：提前清除不刪，緊急時照樣刪
+              log.warn("空間保護：讀取備份紀錄失敗：{}", e.getMessage());
+              return Future.succeededFuture(Set.of());
+            })
+          : Future.succeededFuture(Set.of());
+      return done.compose(d -> worker.executeBlocking(() -> {
+        Map<Series, Path> dirs = new java.util.EnumMap<>(Series.class);
+        stores.forEach((s, st) -> dirs.put(s, st.dir()));
+        return guard.check(cleanup, emergency, gated, d, SpaceGuard.candidates(rawXmlRoot, dirs, today(now)),
+            this::deleteOpen, now);
+      }, true));
+    });
+  }
+
+  /** 執行中的刪除（worker 執行緒）：月檔先關連線再刪。 */
+  private void deleteOpen(SpaceGuard.Candidate c) throws Exception {
+    if (!c.isMonth()) {
+      deleteDayDir(c.path());
+      return;
+    }
+    MonthlyStore store = stores.get(c.series());
+    if (store != null) store.close(c.month()).toCompletionStage().toCompletableFuture().get(1, TimeUnit.MINUTES);
+    deleteDbFile(c.path());
+    if (c.series() == Series.VD && vdRepository != null) vdRepository.invalidateCache(c.month());
+  }
+
   /** 上個月以前的月檔若因查詢或備份而開著，關掉釋放資源。 */
   private Future<Void> closeOldConnections(long now) {
     YearMonth keepFrom = MonthlyStore.monthOf(now).minusMonths(1);
@@ -192,6 +238,14 @@ public final class RetentionService {
       Files.deleteIfExists(file.resolveSibling(file.getFileName() + suffix));
     }
     Files.deleteIfExists(file);
+  }
+
+  /** 刪除一個原始 XML 日期資料夾（cache/xml_raw/來源/yyyy/MM/dd），月、年資料夾空了一併刪除；回傳刪除的檔案數。 */
+  static int deleteDayDir(Path dayDir) throws IOException {
+    int n = deleteDir(dayDir);
+    deleteIfEmpty(dayDir.getParent());              // 月
+    deleteIfEmpty(dayDir.getParent().getParent());  // 年
+    return n;
   }
 
   private static int deleteDir(Path dir) throws IOException {

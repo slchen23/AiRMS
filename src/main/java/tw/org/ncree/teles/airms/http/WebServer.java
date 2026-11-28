@@ -199,7 +199,6 @@ public final class WebServer {
       return;
     }
     out.put("feeds", feeds);
-    out.put("storage", storage(app));
     out.put("backup", app.backup().status());
     TlsKeystore.Cert cert = app.tlsCert();
     if (cert != null) {
@@ -210,31 +209,59 @@ public final class WebServer {
       out.put("tls", new JsonObject().put("notAfter", cert.notAfterText()).put("daysLeft", left)
           .put("state", cert.expired(now) ? "EXPIRED" : left < warn ? "EXPIRING" : "OK"));
     }
-    Http.json(ctx, 200, out);
+    // 讀磁碟空間（statvfs）可能卡住（例如外接碟休眠），不在 event loop 上做
+    ctx.vertx().executeBlocking(() -> storage(app), false).onComplete(ar -> {
+      if (ar.succeeded()) out.put("storage", ar.result());
+      else out.put("storage", new JsonObject().put("error", "無法讀取磁碟空間"));
+      Http.json(ctx, 200, out);
+    });
   }
 
-  /** 資料目錄所在磁碟（正式機為 SD 卡）的剩餘空間；低於 storage.minFreePercent 時 low=true。 */
+  /**
+   * 資料目錄所在磁碟（正式機為 SD 卡）的剩餘空間；低於「提前清除門檻」（系統設定）時 low=true。
+   * system：程式所在的系統碟（Linux 為 /，Windows 為程式所在磁碟機）；與資料目錄同一個磁碟時 same=true，
+   * 首頁只顯示一列。guard：空間保護的狀態（是否暫停儲存、最近一次動作）。
+   */
   static JsonObject storage(AppContext app) {
-    JsonObject o = new JsonObject().put("dataDir", app.volume().root().toString())
-        .put("minFreePercent", app.config().storage().minFreePercent());
+    int min = app.settings().intValue(SettingsService.SPACE_CLEANUP_PERCENT);
+    java.nio.file.Path dataRoot = app.volume().root();
+    JsonObject o = new JsonObject().put("dataDir", dataRoot.toString())
+        .put("cleanupPercent", min)
+        .put("emergencyPercent", app.settings().intValue(SettingsService.SPACE_EMERGENCY_PERCENT))
+        .put("guard", app.spaceGuard().toJson().put("enabled", !app.config().analysis()));
+    java.nio.file.FileStore dataStore = null;
     try {
-      java.nio.file.FileStore fs = java.nio.file.Files.getFileStore(app.volume().root());
-      long total = fs.getTotalSpace();
-      long free = fs.getUsableSpace();
-      double pct = total > 0 ? free * 100.0 / total : 0;
-      o.put("totalBytes", total).put("freeBytes", free).put("freePercent", Math.round(pct * 10) / 10.0)
-          .put("low", pct < app.config().storage().minFreePercent());
+      dataStore = java.nio.file.Files.getFileStore(dataRoot);
+      space(o, dataStore, min);
     } catch (java.io.IOException e) {
       o.put("error", "無法讀取磁碟空間");
     }
-    return o;
+    java.nio.file.Path sysRoot = java.nio.file.Path.of("").toAbsolutePath().getRoot();
+    JsonObject sys = new JsonObject().put("path", sysRoot == null ? "" : sysRoot.toString());
+    try {
+      java.nio.file.FileStore sysStore = java.nio.file.Files.getFileStore(sysRoot);
+      sys.put("same", sysStore.equals(dataStore));
+      space(sys, sysStore, min);
+    } catch (java.io.IOException | RuntimeException e) {
+      sys.put("same", false).put("error", "無法讀取系統碟空間");
+    }
+    return o.put("system", sys);
+  }
+
+  private static void space(JsonObject o, java.nio.file.FileStore fs, int minFreePercent) throws java.io.IOException {
+    long total = fs.getTotalSpace();
+    long free = fs.getUsableSpace();
+    double pct = total > 0 ? free * 100.0 / total : 0;
+    o.put("totalBytes", total).put("freeBytes", free).put("freePercent", Math.round(pct * 10) / 10.0)
+        .put("low", pct < minFreePercent);
   }
 
   private static void html(RoutingContext ctx, Map<String, String> cache) {
     String path = ctx.normalizedPath();
     String file = path.equals("/") ? "index.html" : path.substring(1);
+    // loadPage 對不存在的頁回 null，computeIfAbsent 就不會放進快取：亂打的網址不會讓快取一直長大
     String page = cache.computeIfAbsent(file, WebServer::loadPage);
-    if (page.isEmpty()) {
+    if (page == null) {
       ctx.next();
       return;
     }
@@ -246,15 +273,15 @@ public final class WebServer {
   private static final String VERSION_ATTR = " data-version=\""
       + tw.org.ncree.teles.airms.MainVerticle.APP_VERSION.replaceAll("[^0-9A-Za-z._+-]", "") + "\"";
 
-  /** 讀 classpath 的 webroot 頁面；不存在回空字串交給後面的 404。檔名已由路由的正規式限制。 */
-  private static String loadPage(String file) {
+  /** 讀 classpath 的 webroot 頁面；不存在或讀取失敗回 null（不快取），交給後面的 404。檔名已由路由的正規式限制。 */
+  static String loadPage(String file) {
     try (InputStream in = WebServer.class.getClassLoader().getResourceAsStream("webroot/" + file)) {
       // 版本號放在 <html data-version>，由 common.js 填到頁首／頁尾（直接開檔案時沒有，就不顯示）
-      return in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8)
+      return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8)
           .replaceFirst("<html lang=\"zh-Hant-TW\">", "<html lang=\"zh-Hant-TW\"" + VERSION_ATTR + ">");
     } catch (IOException e) {
-      log.warn("讀取頁面失敗：{}", file);
-      return "";
+      log.warn("讀取頁面失敗：{}", file, e);
+      return null;
     }
   }
 }

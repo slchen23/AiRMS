@@ -1,7 +1,7 @@
 // VD／路段地圖選取（內部用，VD 健康檢測）：在路網圖上點選或框選 VD／路段，不在圖上的 VD 用下方清單選。
 // 時間、格式、預估與下載和清單選取頁（vdquery.html）共用 vdquery-download.js，兩頁只差在選取方式。
 import { api, h, handleAuthError, isAnalysis, showAlert, toast } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 import { renderBaseMap, subPolyline } from './network-svg.js';
 import { setupDownload } from './vdquery-download.js';
 
@@ -437,11 +437,8 @@ document.querySelectorAll('#kind-tabs [data-kind]').forEach((b) => b.addEventLis
 // ---------------------------------------------------------------- 開頁
 
 (async () => {
-  const user = await initUser(shell);
-  if (!user) {
-    location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
-    return;
-  }
+  const user = await requireUser(shell);
+  if (!user) return;
   $id('mode-badge').classList.toggle('d-none', !isAnalysis());
   // 「改用清單選取」只給有清單選取頁權限的帳號
   $id('to-list').classList.toggle('d-none', !(user.permissions || []).includes('VD_QUERY'));

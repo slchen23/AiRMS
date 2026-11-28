@@ -45,6 +45,7 @@ public final class AuthService {
   private final Map<Long, Account> accounts = new ConcurrentHashMap<>();
   private final SessionRegistry sessions;
   private final LoginProtection protection = new LoginProtection();
+  private final LoginThrottle throttle = new LoginThrottle();
   private int setupFailures;
   private volatile String dummyHash;
   private volatile String setupCode;
@@ -166,7 +167,13 @@ public final class AuthService {
       String hashToCheck = (a == null || cooling) ? dummyHash : cred.passwordHash();
       // 紀錄用帳號的正式名稱（大小寫一致），帳號不存在時記下輸入的名稱。
       String logName = a == null ? name : a.username();
-      return verify(hashToCheck, password).compose(ok -> {
+      // 同時驗證的人太多：不排進雜湊佇列、不寫紀錄，直接請對方稍後再試（見 LoginThrottle）
+      if (!throttle.tryAcquire()) return fail(429, THROTTLED_TEXT);
+      Future<Boolean> checked = verify(hashToCheck, password).eventually(() -> {
+        throttle.release();
+        return Future.succeededFuture();
+      });
+      return checked.compose(ok -> {
         if (a == null) return rejected(name, null, "UNKNOWN_USER", ip, userAgent);
         // 冷卻中：不看密碼對錯、不計次、不延長
         if (cooling) return rejected(logName, a.id(), "LOCKED", ip, userAgent);
@@ -209,6 +216,8 @@ public final class AuthService {
       });
     });
   }
+
+  static final String THROTTLED_TEXT = "目前登入的人太多，請稍候幾秒再試。";
 
   /** 帳號或密碼錯誤（含帳號不存在、冷卻中）一律同一句話，不讓人從訊息猜出帳號是否存在或是否冷卻中。 */
   private String badCredentialText() {

@@ -13,7 +13,8 @@
   "storage": {
     "dataDir": "E:/airms-data",
     "volumeMarker": ".airms-volume",
-    "minFreePercent": 15
+    "cleanupFreePercent": 20,
+    "emergencyFreePercent": 10
   },
   "feeds": {
     "http": {
@@ -53,10 +54,10 @@
   },
   "retention": {
     "runEveryHours": 12,
-    "rawXmlDays": 30,
-    "vdMonths": 12,
-    "sectionMonths": 25,
-    "rmsMonths": 25,
+    "rawXmlDays": 7,
+    "vdMonths": 3,
+    "sectionMonths": 3,
+    "rmsMonths": 3,
     "feedLogMonths": 3,
     "logDays": 90
   },

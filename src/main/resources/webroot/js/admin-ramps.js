@@ -1,6 +1,6 @@
 // 路網匝道管理：每個匝道圈的顯示／隱藏與 RMS 設備代碼。
 import { api, confirmDialog, DT_LANGUAGE, fmtTime, h, handleAuthError, showAlert, toast, withBusy, $ } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 
 const { DataTable, bootstrap } = window;
 const shell = renderShell('admin-ramps');
@@ -243,11 +243,8 @@ $('#ramps').addEventListener('click', async (ev) => {
 });
 
 (async () => {
-  const me = await initUser(shell);
-  if (!me) {
-    location.href = '/login.html?next=/admin-ramps.html';
-    return;
-  }
+  const me = await requireUser(shell);
+  if (!me) return;
   try {
     await reload();
   } catch (e) {

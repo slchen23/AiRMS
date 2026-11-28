@@ -2,7 +2,7 @@ import {
   api, confirmDialog, dateInputToMs, DT_LANGUAGE, fmtDate, fmtTime, h, handleAuthError, isoDate, PASSWORD_HINT,
   ROLE_LABEL, showAlert, toast, withBusy, $,
 } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 import { addMonths, todayIso } from './date-bar.js';
 
 const { DataTable, bootstrap } = window;
@@ -225,11 +225,8 @@ $('#users').addEventListener('click', async (ev) => {
 // ---------------------------------------------------------------- 啟動
 
 (async () => {
-  me = await initUser(shell);
-  if (!me) {
-    location.href = '/login.html?next=/admin-users.html';
-    return;
-  }
+  me = await requireUser(shell);
+  if (!me) return;
   try {
     permissions = (await api('GET', '/api/admin/meta')).permissions;
     await reload();

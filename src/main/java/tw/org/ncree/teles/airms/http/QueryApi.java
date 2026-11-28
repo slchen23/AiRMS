@@ -133,7 +133,8 @@ final class QueryApi {
       }
       auth.audit(p, "DATA_DOWNLOAD", "RMS", new JsonObject().put("from", b.getString("from")).put("to", b.getString("to"))
           .put("interval", req.intervalMin()).put("cells", req.cells().size()).put("rows", result.rows())
-          .put("rowsWithData", result.rowsWithData()), Http.ip(ctx))
+          .put("rowsWithData", result.rowsWithData()).put("missingMonths", new io.vertx.core.json.JsonArray(
+              new java.util.ArrayList<Object>(result.missingMonths()))), Http.ip(ctx))
           .onFailure(e -> log.warn("記錄下載操作失敗：{}", e.getMessage()));
       ctx.response()
           .putHeader(HttpHeaders.CONTENT_TYPE, "text/csv; charset=utf-8")
@@ -141,6 +142,7 @@ final class QueryApi {
               + URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20"))
           .putHeader("X-Airms-Rows", String.valueOf(result.rows()))
           .putHeader("X-Airms-Rows-With-Data", String.valueOf(result.rowsWithData()))
+          .putHeader("X-Airms-Missing-Months", String.join(",", result.missingMonths()))
           .putHeader("X-Airms-File-Name", name)
           .sendFile(result.file().toString())
           .onComplete(ar -> deleteQuietly(result.file()));

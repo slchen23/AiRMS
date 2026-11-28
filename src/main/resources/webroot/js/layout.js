@@ -1,6 +1,6 @@
 // 共用版面（AdminLTE 4）：上方列、左側選單、頁尾。各頁在 <div class="app-wrapper"> 裡只放 <main>，
 // 載入時同步插入版面（在 AdminLTE 初始化之前），登入狀態取得後再補上使用者選單與管理選單。
-import { api, appVersion, h, icon, isAnalysis, loadMe, ROLE_LABEL } from './common.js';
+import { api, appVersion, h, icon, isAnalysis, loadMe, requireLogin, ROLE_LABEL } from './common.js';
 
 const MENU = [
   { key: 'home', href: '/index.html', icon: 'house', label: '首頁' },
@@ -71,13 +71,23 @@ export function renderShell(active) {
   return { userArea, adminItems };
 }
 
-/** 依登入狀態補上右上角選單；管理者顯示管理選單。回傳登入者或 null。 */
-export async function initUser(shell) {
+/** 需要登入的頁面：同 initUser，但未登入時轉到登入頁、連不到伺服器時顯示錯誤，兩者都回傳 null。 */
+export function requireUser(shell) {
+  return requireLogin(() => initUser(shell, { rethrow: true }));
+}
+
+/**
+ * 依登入狀態補上右上角選單；管理者顯示管理選單。回傳登入者或 null。
+ * rethrow：連不到伺服器時丟出錯誤（預設當作未登入）。
+ */
+export async function initUser(shell, { rethrow = false } = {}) {
   let user = null;
+  let failure = null;
   try {
     user = await loadMe();
   } catch (e) {
     user = null;
+    failure = e;
   }
   const area = shell.userArea;
   area.replaceChildren();
@@ -85,6 +95,7 @@ export async function initUser(shell) {
     const next = encodeURIComponent(location.pathname);
     area.append(h('li', { class: 'nav-item' },
       h('a', { class: 'nav-link', href: `/login.html?next=${next}` }, icon('box-arrow-in-right'), ' 登入')));
+    if (failure && rethrow) throw failure;
     return null;
   }
   if (user.role === 'ADMIN') shell.adminItems.forEach((el) => el.classList.remove('d-none'));

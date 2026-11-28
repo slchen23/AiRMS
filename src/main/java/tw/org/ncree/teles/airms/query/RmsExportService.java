@@ -100,7 +100,11 @@ public final class RmsExportService {
     }
   }
 
-  public record Result(Path file, long rows, long rowsWithData) { }
+  /**
+   * file：暫存檔（呼叫端送出後刪除）；rowsWithData：有 RMS 資料的列數；
+   * missingMonths：所選期間內 SD 卡與外接硬碟都讀不到月檔的月份（yyyyMM），這些月份的列 RMS 欄位空白。
+   */
+  public record Result(Path file, long rows, long rowsWithData, List<String> missingMonths) { }
 
   public static final class InvalidRequestException extends Exception {
     private static final long serialVersionUID = 1L;
@@ -270,9 +274,15 @@ public final class RmsExportService {
         }
       }
     }
-    log.info("產生 RMS 下載檔：{} 格、{} 個時間點、{} 列（有資料 {} 列），{} 毫秒", req.cells().size(), req.slots(), rows,
-        withData, (System.nanoTime() - started) / 1_000_000);
-    return new Result(file, rows, withData);
+    // 所選期間內讀不到月檔的月份（往前多讀的 STALE_MS 不算）；沒有選到任何 RMS 時不會讀月檔，也就不列
+    List<String> missing = new ArrayList<>();
+    for (YearMonth m = MonthlyStore.monthOf(req.fromMs()); !m.isAfter(MonthlyStore.monthOf(req.toMs())); m = m.plusMonths(1)) {
+      if (conns.containsKey(m) && conns.get(m) == null) missing.add(Series.unit(m));
+    }
+    log.info("產生 RMS 下載檔：{} 格、{} 個時間點、{} 列（有資料 {} 列）{}，{} 毫秒", req.cells().size(), req.slots(), rows,
+        withData, missing.isEmpty() ? "" : "，讀不到月檔：" + String.join("、", missing),
+        (System.nanoTime() - started) / 1_000_000);
+    return new Result(file, rows, withData, List.copyOf(missing));
   }
 
   /**
@@ -329,6 +339,7 @@ public final class RmsExportService {
     Connection c = DriverManager.getConnection("jdbc:sqlite:" + file.toAbsolutePath(), p);
     try (Statement st = c.createStatement()) {
       st.execute("PRAGMA busy_timeout=10000");
+      st.execute(Db.TEMP_STORE_MEMORY);
     } catch (SQLException e) {
       c.close();
       throw e;

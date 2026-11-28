@@ -83,11 +83,11 @@
 airms-data/                      正式機在 SD 卡上
 ├─ .airms-volume                 標記檔（手動建立）
 ├─ .airms-lock                   執行中的程式持有的鎖（自動產生）
-├─ cache/xml_raw/                三種來源的原始 XML（gzip），保留 30 天（可設定）
-├─ cache/export/                 資料下載產生中的暫存檔（送出後刪除）
+├─ cache/xml_raw/                三種來源的原始 XML（gzip），保留 7 天（可設定）
 │  ├─ vd/2026/11/02/20261102_160512_<雜湊>.xml.gz
 │  ├─ section/…
 │  └─ rms/…
+├─ cache/export/                 資料下載產生中的暫存檔（送出後刪除）
 └─ db/
    ├─ core.db                    帳號、權限、登入與操作紀錄、系統設定、路網匝道修改、AiRMS 設定紀錄、啟停與備份紀錄
    ├─ vd/vd_202611.db            全部 VD 的車道原值，每月一個檔
@@ -99,6 +99,7 @@ airms-data/                      正式機在 SD 卡上
 - 路段、RMS 的「最新一筆」只放在記憶體，不寫入 SD 卡；程式重啟後下一輪抓取（約 1 分鐘）就恢復。
 - 內容沒變的 XML 不重複存；結構有問題、解析失敗的檔一定會存，當作來源異常的證據。
 - 保留期限、備份方式、測試機使用方式、舊版資料目錄的處理：見 `docs/STORAGE.md`。
+- 樹莓派正式機部署（帳號、systemd、外接備份硬碟、SD 卡空間保護）：見 `docs/DEPLOY-PI.md`。
 - `core.db` 含帳號密碼雜湊，備份時要妥善保管。
 
 ## 測試
@@ -121,7 +122,7 @@ gradlew test
 | `feeds.rms.filter` | 只存 RMS-N1、RMS-N3 開頭的設備 |
 | `retention.*` | 保留期限的預設值：原始 XML 天數、VD／路段／RMS／抓取紀錄月數、程式 log 天數（預設 90）；0 表示不刪除（系統設定頁可改） |
 | `backup.*` | 是否備份到外接硬碟、備份位置、每天幾點；測試機設 `enabled: false`（見 `docs/STORAGE.md`） |
-| `storage.minFreePercent` | 資料目錄所在磁碟剩餘空間低於這個百分比時，首頁顯示警告（預設 15） |
+| `storage.cleanupFreePercent`、`storage.emergencyFreePercent` | 空間保護門檻的預設值（20、10；系統設定頁「空間保護」可改）：剩餘空間低於提前清除門檻時首頁警告並刪除已備份的舊資料，低於緊急門檻時連未備份的也刪，仍不足就暫停儲存（見 `docs/STORAGE.md`）。舊設定 `minFreePercent` 已不使用 |
 | `airmsDevice`（選填） | AiRMS 設備的預設 IP／port（系統設定頁可改）與連線、回覆逾時；範本 `host` 空白＝未設定。開發時可用 `tools/airms-sim` 模擬器（見 `docs/P4.md`） |
 | `view.*`（選填） | 路網圖匝道圓圈的字：`rampRateFontSize` 只有一台 RMS 的圓圈數字大小（預設 26，可設 12～32；三位數以上最大 20 才不會碰到圓邊；二格、三格的字大小固定）。加粗（預設都是 `false`）：`rampRateBold` 一格、`rampRate2Bold` 二格、`rampRate3Bold` 三格的數字（`true` 再加同色描邊更粗）、`rampOutsideBold` 範圍外的「外」字（`true` 改粗體） |
 | `networkFile`（選填） | 路網設定檔路徑；不填用程式內建的 `network/network.json`。增減匝道見 `docs/P3.md`；只是隱藏匝道圈或改 RMS 代碼，用管理選單「路網匝道」頁即可 |

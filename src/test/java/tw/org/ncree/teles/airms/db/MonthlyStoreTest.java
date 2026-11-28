@@ -72,6 +72,16 @@ class MonthlyStoreTest {
     }
   }
 
+  @Test
+  void fileConnectionsLimitWalSize() throws Exception {
+    Path file = Files.createTempDirectory("airms-wal").resolve("t.db");
+    try (var c = Db.open(file, Db.Durability.NORMAL); var st = c.createStatement();
+         var rs = st.executeQuery("PRAGMA journal_size_limit")) {
+      rs.next();
+      assertEquals(64L * 1024 * 1024, rs.getLong(1));
+    }
+  }
+
   private static Long rows(java.sql.Connection c) throws Exception {
     try (var st = c.createStatement(); var rs = st.executeQuery("SELECT COUNT(*) FROM section_history")) {
       rs.next();

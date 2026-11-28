@@ -98,12 +98,26 @@ public final class Db {
       st.execute("PRAGMA synchronous=" + durability.name());
       st.execute("PRAGMA busy_timeout=10000");
       st.execute("PRAGMA foreign_keys=ON");
+      st.execute(TEMP_STORE_MEMORY);
+      st.execute(JOURNAL_SIZE_LIMIT);
     } catch (SQLException e) {
       c.close();
       throw e;
     }
     return c;
   }
+
+  /**
+   * WAL 檔在 checkpoint 後縮回這個大小（64 MiB）。長時間的下載讀取會擋住 checkpoint，期間 WAL 會長大；
+   * 沒有這個設定時，讀取結束後 WAL 雖然重新從頭寫，檔案卻一直維持最大時的大小，佔用 SD 卡空間。
+   */
+  static final String JOURNAL_SIZE_LIMIT = "PRAGMA journal_size_limit=67108864";
+
+  /**
+   * 排序、暫存索引等 SQLite 暫存資料放記憶體（樹莓派 16 GB RAM），
+   * 不寫到系統碟的 /tmp、/var/tmp，避免大量下載時佔用系統碟空間。所有開檔的連線都要執行。
+   */
+  public static final String TEMP_STORE_MEMORY = "PRAGMA temp_store=MEMORY";
 
   public static Connection openMemory() throws SQLException {
     Connection c = DriverManager.getConnection("jdbc:sqlite::memory:");

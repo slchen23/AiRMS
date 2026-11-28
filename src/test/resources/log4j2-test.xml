@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 測試專用：只寫到主控台，不寫 logs/airms.log。
+     沒有這個檔時，gradlew test 會用正式的 log4j2.xml，把測試刻意製造的警告（設定碼輸錯、備份失敗、AiRMS 設備連線失敗…）
+     寫進程式的 log 檔，和實際執行的紀錄混在一起；程式正在執行時還會兩個程序同時寫同一個檔。 -->
+<Configuration status="off" name="AiRMS-test" shutdownHook="disable">
+  <Appenders>
+    <Console name="stdout" target="SYSTEM_OUT">
+      <PatternLayout pattern="%d{HH:mm:ss} %-5level [%c{1}] %replace{%msg}{[\r\n]+}{ }%n"/>
+    </Console>
+  </Appenders>
+  <Loggers>
+    <Logger name="tw.org.ncree.teles.airms" level="info" additivity="true"/>
+    <Root level="warn">
+      <AppenderRef ref="stdout"/>
+    </Root>
+  </Loggers>
+</Configuration>

@@ -210,6 +210,34 @@ class BackupServiceTest {
   }
 
   @Test
+  void monthBackupDoesNotWaitForBusyWriterThread() throws Exception {
+    try (Env env = new Env()) {
+      env.vdMonth(taipei(2026, 10, 20, 12, 0));                      // 寫入連線仍開著，資料可能還在 WAL
+      env.vdMonth(taipei(2026, 11, 5, 1, 0));
+      // 佔住 VD 系列唯一的寫入執行緒（模擬寫入中），備份仍要能完成
+      java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+      Future<Object> busy = env.stores.get(Series.VD).run(taipei(2026, 11, 5, 1, 0), c -> {
+        release.await(60, TimeUnit.SECONDS);
+        return null;
+      });
+      try {
+        TestClock clock = new TestClock(taipei(2026, 11, 5, 2, 30));
+        JsonObject d = await(env.service(true, 2, clock).runOnce());
+        assertTrue(d.getJsonArray("months").contains("vd_202610.db"));
+      } finally {
+        release.countDown();
+      }
+      await(busy);
+      // 副本含寫入連線尚未寫回主檔（還在 WAL）的資料
+      try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + env.target.resolve("db/vd/vd_202610.db"));
+           var st = c.createStatement(); var rs = st.executeQuery("SELECT COUNT(*) FROM vd_snapshot")) {
+        rs.next();
+        assertEquals(1, rs.getLong(1));
+      }
+    }
+  }
+
+  @Test
   void disabledDoesNothing() throws Exception {
     try (Env env = new Env()) {
       BackupService b = env.service(false, 30, new TestClock(taipei(2026, 11, 5, 3, 0)));

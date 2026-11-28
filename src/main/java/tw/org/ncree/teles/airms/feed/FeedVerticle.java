@@ -54,6 +54,8 @@ public final class FeedVerticle extends VerticleBase {
   private boolean primed;
   /** 上一次記錄到的啟用狀態，用來只在切換時寫 log。 */
   private Boolean announcedEnabled;
+  /** 空間保護暫停儲存期間是否已寫過 log。 */
+  private boolean announcedPaused;
 
   /** 解析結果：snapshot 與 rejectReason 二選一。 */
   private record Prepared(String sha, Object snapshot, ParseStats stats, String feedTimeRaw,
@@ -125,6 +127,8 @@ public final class FeedVerticle extends VerticleBase {
 
   private Future<Void> process(FeedHttpClient.Response resp, Instant started) {
     byte[] body = resp.body();
+    if (app.spaceGuard().paused()) return pausedRun(body, started);
+    announcedPaused = false;
     return worker.executeBlocking(() -> RawXmlArchive.sha256(body), true).compose(sha -> {
       if (sha.equals(lastSha) && primed) {
         return recordAttempt(started, resp.status(), body.length, sha, Outcome.UNCHANGED, null, null, null)
@@ -134,6 +138,38 @@ public final class FeedVerticle extends VerticleBase {
       return archivedFile(sha, started.toEpochMilli())
           .compose(existing -> worker.executeBlocking(() -> prepare(body, sha, existing), true))
           .compose(p -> persist(p, started, resp.status(), body.length));
+    });
+  }
+
+  /**
+   * 空間保護暫停儲存期間：只解析並更新記憶體中的最新一筆（路段、RMS 即時畫面照常），
+   * 不寫月檔、原始 XML 與抓取紀錄。lastSha 不更新，恢復後下一份內容照常儲存。
+   */
+  private Future<Void> pausedRun(byte[] body, Instant started) {
+    if (!announcedPaused) {
+      log.error("{} 資料目錄空間不足，暫停儲存歷史資料與原始 XML（只更新即時畫面）", kind.label());
+      announcedPaused = true;
+    }
+    return worker.executeBlocking(() -> {
+      XmlNode root = SafeXml.parse(body, app.config().xmlLimits());
+      return switch (kind) {
+        case VD -> (Object) null;   // VD 即時畫面讀月檔，暫停期間不更新
+        case SECTION -> SectionParser.parse(root, sectionFilter);
+        case RMS -> RmsParser.parse(root, rmsFilter);
+      };
+    }, true).compose(snapshot -> {
+      long receivedAt = app.clock().millis();
+      if (snapshot instanceof SectionParser.Snapshot s) {
+        return writeLatest(c -> SectionRepository.writeLatest(c, s, receivedAt));
+      }
+      if (snapshot instanceof RmsParser.Snapshot s) {
+        return writeLatest(c -> RmsRepository.writeLatest(c, s, receivedAt));
+      }
+      return Future.<Void>succeededFuture();
+    }).transform(ar -> {
+      if (ar.failed()) log.warn("{} 暫停儲存期間更新即時資料失敗：{}", kind.label(), clean(ar.cause()));
+      app.feedStatus().record(kind, started, Outcome.ARCHIVE_FAILED, null);
+      return Future.<Void>succeededFuture();
     });
   }
 
@@ -258,6 +294,7 @@ public final class FeedVerticle extends VerticleBase {
     String message = clean(error);
     log.warn("{} 下載失敗：{}", kind.label(), message);
     app.feedStatus().record(kind, started, Outcome.FETCH_FAILED, null);
+    if (app.spaceGuard().paused()) return Future.succeededFuture();   // 暫停儲存期間不寫抓取紀錄
     return recordAttempt(started, status, null, null, Outcome.FETCH_FAILED, message, null, null);
   }
 

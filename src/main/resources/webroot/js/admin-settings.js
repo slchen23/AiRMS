@@ -1,5 +1,5 @@
 import { api, confirmDialog, h, handleAuthError, showAlert, toast, withBusy, $ } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 
 const shell = renderShell('admin-settings');
 const pageAlert = $('#settings-alert');
@@ -114,11 +114,8 @@ function render(settings) {
 }
 
 (async () => {
-  const me = await initUser(shell);
-  if (!me) {
-    location.href = '/login.html?next=/admin-settings.html';
-    return;
-  }
+  const me = await requireUser(shell);
+  if (!me) return;
   try {
     render((await api('GET', '/api/admin/settings')).settings);
   } catch (e) {

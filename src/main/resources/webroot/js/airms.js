@@ -1,7 +1,7 @@
 // AiRMS 控制頁 airms.html（取代舊系統的同名頁面）：路網圖同即時監視頁；下方讀取與設定 AiRMS 設備的敏感性、開／關。
 // 開頁時讀一次設備狀態；按「開始監控」後，路網依「間隔更新時間」、設備依「參數輪詢間隔時間」定時讀取（同舊系統）。
 // 送出前跳出確認視窗（同舊系統的「確定送出?」），每次送出都由伺服器記錄。
-import { api, ApiError, confirmDialog, fmtTime, h, handleAuthError, loadMe, toast, withBusy } from './common.js';
+import { api, ApiError, confirmDialog, fmtTime, h, handleAuthError, requireLogin, toast, withBusy } from './common.js';
 import { createLiveMap } from './live-map.js';
 
 const MAP_MIN = 10;
@@ -303,16 +303,8 @@ $id('log-btn').addEventListener('click', () => {
 
 (async () => {
   showInputs();
-  let user;
-  try {
-    user = await loadMe();      // 同時取得送出設定需要的 CSRF token
-  } catch (e) {
-    user = null;
-  }
-  if (!user) {
-    location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
-    return;
-  }
+  const user = await requireLogin();      // 同時取得送出設定需要的 CSRF token
+  if (!user) return;
   $id('view-user').textContent = user.displayName;
   readDevice();
   try {

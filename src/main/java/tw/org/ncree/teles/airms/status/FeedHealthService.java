@@ -175,6 +175,10 @@ public final class FeedHealthService {
     Connection c = DriverManager.getConnection("jdbc:sqlite:" + file.toAbsolutePath(), p);
     try (Statement st = c.createStatement()) {
       st.execute("PRAGMA busy_timeout=10000");
+      st.execute(Db.TEMP_STORE_MEMORY);
+    } catch (SQLException | RuntimeException e) {
+      c.close();
+      throw e;
     }
     return c;
   }
@@ -189,6 +193,10 @@ public final class FeedHealthService {
       throws SQLException {
     Map<FeedKind, List<Attempt>> out = new EnumMap<>(FeedKind.class);
     for (FeedKind k : FeedKind.values()) out.put(k, new ArrayList<>());
+    if (only.isEmpty()) return out;
+    // 只讀要的來源（用得到 (source, started_at_ms) 索引），不把三種來源全讀出來再丟掉
+    List<FeedKind> kinds = new ArrayList<>(only);
+    String inList = String.join(",", java.util.Collections.nCopies(kinds.size(), "?"));
     for (YearMonth m = MonthlyStore.monthOf(from); !m.isAfter(MonthlyStore.monthOf(to - 1)); m = m.plusMonths(1)) {
       long a = Math.max(from, MonthlyStore.startOf(m));
       long b = Math.min(to, MonthlyStore.startOf(m.plusMonths(1)));
@@ -199,9 +207,11 @@ public final class FeedHealthService {
       }
       try (Connection c = openReadOnly(file); PreparedStatement ps = c.prepareStatement("SELECT source, started_at_ms, "
           + "finished_at_ms, outcome, http_status, error, feed_time_ms FROM feed_attempt "
-          + "WHERE started_at_ms >= ? AND started_at_ms < ? ORDER BY started_at_ms")) {
-        ps.setLong(1, a);
-        ps.setLong(2, b);
+          + "WHERE source IN (" + inList + ") AND started_at_ms >= ? AND started_at_ms < ? ORDER BY started_at_ms")) {
+        int i = 1;
+        for (FeedKind k : kinds) ps.setString(i++, k.key());
+        ps.setLong(i++, a);
+        ps.setLong(i, b);
         try (ResultSet rs = ps.executeQuery()) {
           while (rs.next()) {
             FeedKind k = kind(rs.getString(1));

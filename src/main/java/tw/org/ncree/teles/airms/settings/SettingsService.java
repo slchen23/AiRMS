@@ -35,6 +35,8 @@ public final class SettingsService {
   public static final String TLS_EXPIRY_WARNING_DAYS = "tls.expiryWarningDays";
   public static final String RAW_XML_DAYS = "retention.rawXmlDays";
   public static final String LOG_DAYS = "retention.logDays";
+  public static final String SPACE_CLEANUP_PERCENT = "space.cleanupFreePercent";
+  public static final String SPACE_EMERGENCY_PERCENT = "space.emergencyFreePercent";
   public static final String SPEED_THRESHOLDS = "speed.thresholds";
   public static final String SPEED_LOW_NO_VOLUME = "speed.lowSpeedNoVolumeAsNoData";
   public static final String SPEED_STALE_MINUTES = "speed.staleMinutes";
@@ -83,14 +85,14 @@ public final class SettingsService {
     AppConfig.Retention r = config.retention();
     String rg = "資料保留";
     String backupNote = config.backup().enabled()
-        ? "已啟用備份：尚未備份到外接硬碟的資料不會刪除。"
+        ? "已啟用備份：尚未備份到外接硬碟的資料不會依保留期限刪除（剩餘空間低於緊急門檻時例外，見「空間保護」）。"
         : "未啟用備份（config.json 的 backup.enabled）：到期就直接刪除，測試機若放入舊資料請設為 0。";
     add(new Def(RAW_XML_DAYS, rg, "原始 XML 保留天數", Type.INT, 0, 36500, r.rawXmlDays(),
         "原始 XML 在資料目錄 cache/xml_raw 保留最近幾天（含今天），超過的日期資料夾會刪除；0 表示不刪除。" + backupNote));
     add(new Def(Series.VD.retentionSetting(), rg, "VD 保留月數", Type.INT, 0, 1200, r.vdMonths(),
-        "VD 月檔在本月以外再保留幾個月；例如 12 表示 11 月時保留去年 11 月到本月；0 表示不刪除。" + backupNote));
+        "VD 月檔在本月以外再保留幾個月；例如 3 表示 11 月時保留 8 月到本月；0 表示不刪除。" + backupNote));
     add(new Def(Series.SECTION.retentionSetting(), rg, "路段保留月數", Type.INT, 0, 1200, r.sectionMonths(),
-        "路段歷史月檔在本月以外再保留幾個月（25 個月約 760 天）；0 表示不刪除"));
+        "路段歷史月檔在本月以外再保留幾個月；0 表示不刪除"));
     add(new Def(Series.RMS.retentionSetting(), rg, "RMS 保留月數", Type.INT, 0, 1200, r.rmsMonths(),
         "RMS 歷史月檔在本月以外再保留幾個月；0 表示不刪除"));
     add(new Def(Series.FEEDLOG.retentionSetting(), rg, "抓取紀錄保留月數", Type.INT, 0, 1200, r.feedLogMonths(),
@@ -98,6 +100,16 @@ public final class SettingsService {
     add(new Def(LOG_DAYS, rg, "程式 log 保留天數", Type.INT, 0, 36500, r.logDays(),
         "程式工作目錄 logs 資料夾的每日 log 檔（airms-日期.log）保留最近幾天（含今天），超過的刪除；0 表示不刪除。"
             + "log 檔不備份到外接硬碟，到期就刪除"));
+    String sp = "空間保護";
+    AppConfig.Storage st = config.storage();
+    add(new Def(SPACE_CLEANUP_PERCENT, sp, "提前清除門檻（剩餘 %）", Type.INT, 2, 90, st.cleanupFreePercent(),
+        "資料目錄所在磁碟剩餘空間低於這個百分比時，首頁顯示警告，並由舊到新刪除已備份到外接硬碟的資料"
+            + "（先刪原始 XML，再刪月檔），即使還在保留期限內；今天、昨天的原始 XML 與本月、上個月的月檔不刪。"
+            + "未啟用備份時不論是否備份都可刪。每 10 分鐘檢查一次"));
+    add(new Def(SPACE_EMERGENCY_PERCENT, sp, "緊急門檻（剩餘 %）", Type.INT, 1, 89, st.emergencyFreePercent(),
+        "低於這個百分比時，連尚未備份的舊資料也由舊到新刪除；已沒有可刪的資料時暫停儲存歷史資料與原始 XML"
+            + "（路段、RMS 即時畫面與 AiRMS 控制照常，屏柵線暫停更新），空間恢復後自動繼續。"
+            + "目的是讓硬碟滿了程式也不會停止。必須小於提前清除門檻"));
     add(new Def("auth.sessionIdleMinutes", "登入安全", "閒置自動登出（分鐘）", Type.INT, 5, 720, 30,
         "超過這段時間沒有操作就需要重新登入"));
     add(new Def("auth.maxFailedLogins", "登入安全", "密碼錯誤幾次後冷卻", Type.INT, 3, 20, 5,
@@ -224,6 +236,12 @@ public final class SettingsService {
       value = validate(d, rawValue);
       if (d.type() == Type.URL && "".equals(value) && feedEnabledFor(key)) {
         throw new InvalidSettingException("啟用中的來源必須有網址");
+      }
+      if (key.equals(SPACE_CLEANUP_PERCENT) && (int) value <= intValue(SPACE_EMERGENCY_PERCENT)) {
+        throw new InvalidSettingException("提前清除門檻必須大於緊急門檻（目前 " + intValue(SPACE_EMERGENCY_PERCENT) + "%）");
+      }
+      if (key.equals(SPACE_EMERGENCY_PERCENT) && (int) value >= intValue(SPACE_CLEANUP_PERCENT)) {
+        throw new InvalidSettingException("緊急門檻必須小於提前清除門檻（目前 " + intValue(SPACE_CLEANUP_PERCENT) + "%）");
       }
       if (d.type() == Type.BOOL && Boolean.TRUE.equals(value) && key.endsWith(".enabled")
           && ((String) get(key.replace(".enabled", ".url"))).isEmpty()) {

@@ -1,5 +1,5 @@
 import { api, fmtTime, h, PASSWORD_HINT, ROLE_LABEL, showAlert, withBusy, $ } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 
 const shell = renderShell('account');
 const params = new URLSearchParams(location.search);
@@ -25,12 +25,8 @@ function renderProfile(user) {
   }
 }
 
-initUser(shell).then((user) => {
-  if (!user) {
-    location.href = '/login.html?next=/account.html';
-    return;
-  }
-  renderProfile(user);
+requireUser(shell).then((user) => {
+  if (user) renderProfile(user);
 });
 
 $('#password-form').addEventListener('submit', async (ev) => {

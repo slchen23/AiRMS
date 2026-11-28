@@ -1,6 +1,6 @@
 // VD／路段查詢（內部用，VD 健康檢測）：選 VD 或路段與時間，下載原始資料（每一期一列）。
 import { api, h, handleAuthError, isAnalysis, showAlert, toast } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 import { setupDownload } from './vdquery-download.js';
 
 const shell = renderShell('vdquery');
@@ -364,11 +364,8 @@ function fillFilters() {
 }
 
 (async () => {
-  const user = await initUser(shell);
-  if (!user) {
-    location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
-    return;
-  }
+  const user = await requireUser(shell);
+  if (!user) return;
   $id('mode-badge').classList.toggle('d-none', !isAnalysis());
   try {
     catalog = await api('GET', '/api/vdquery/catalog');

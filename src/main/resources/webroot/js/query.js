@@ -1,6 +1,6 @@
 // 資料下載頁 query.html（依簡報第 4～7 頁）：步驟 1 在路網圖上選匝道格，步驟 2 選時間起迄（整點），
 // 步驟 3 下載 CSV。下載完成跳出提示，關閉提示後所有設定恢復預設值。
-import { api, apiDownload, ApiError, confirmDialog, fmtTime, h, handleAuthError, isAnalysis, loadMe } from './common.js';
+import { api, apiDownload, ApiError, confirmDialog, fmtTime, h, handleAuthError, isAnalysis, requireLogin } from './common.js';
 import { renderNetwork } from './network-svg.js';
 import { createShiftButtons } from './date-bar.js';
 
@@ -318,6 +318,33 @@ function setBusy(on) {
   refreshEstimate();
 }
 
+/**
+ * 下載完成畫面：所選期間內讀不到月檔的月份。系統開始收集以前的月份本來就沒有資料，不列；
+ * 有備份紀錄的月份是外接硬碟沒接上，其餘是 SD 卡與外接硬碟都沒有（例如空間不足時已刪除）。
+ */
+function showMissingMonths(units) {
+  const box = $id('done-missing');
+  const startedMs = avail?.firstRunMs;
+  const list = units.filter((u) => !startedMs
+    || new Date(Number(u.slice(0, 4)), Number(u.slice(4)), 1).getTime() > startedMs);
+  const offlineSet = new Set(avail?.offlineMonths || []);
+  const offline = list.filter((u) => offlineSet.has(u));
+  const gone = list.filter((u) => !offlineSet.has(u));
+  const lines = [];
+  if (offline.length && isAnalysis()) {
+    lines.push(h('div', null, `${offline.map(ym).join('、')} 的資料有備份紀錄，但資料目錄裡沒有，這些月份的 RMS 欄位是空白；`
+      + '請從外接硬碟複製 db/rms/ 的月檔到資料目錄的 db/rms/ 後重新下載。'));
+  } else if (offline.length) {
+    lines.push(h('div', null, `${offline.map(ym).join('、')} 的資料在外接硬碟上，但外接硬碟目前沒有接上，`
+      + '這些月份的 RMS 欄位是空白；接上後重新下載即可。'));
+  }
+  if (gone.length) {
+    lines.push(h('div', null, `${gone.map(ym).join('、')} 讀不到月檔（SD 卡與外接硬碟都沒有），這些月份的 RMS 欄位是空白。`));
+  }
+  box.replaceChildren(...lines);
+  box.hidden = lines.length === 0;
+}
+
 $id('download-btn').addEventListener('click', async () => {
   const est = estimate();
   if (!est || busy) return;
@@ -343,6 +370,7 @@ $id('download-btn').addEventListener('click', async () => {
     $id('done-name').textContent = name;
     $id('done-rows').textContent = `共 ${nf.format(rows)} 列，其中 ${nf.format(withData)} 列有 RMS 資料`
       + `${withData < rows ? '（沒有資料的時間點，RMS 欄位是空白）' : ''}。`;
+    showMissingMonths((headers.get('X-Airms-Missing-Months') || '').split(',').filter(Boolean));
     window.bootstrap.Modal.getOrCreateInstance($id('done-modal')).show();
   } catch (e) {
     if (handleAuthError(e)) return;
@@ -373,16 +401,8 @@ $id('logout-btn').addEventListener('click', async () => {
 // ---------------------------------------------------------------- 開頁
 
 (async () => {
-  let user;
-  try {
-    user = await loadMe();      // 同時取得下載需要的 CSRF token
-  } catch (e) {
-    user = null;
-  }
-  if (!user) {
-    location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
-    return;
-  }
+  const user = await requireLogin();      // 同時取得下載需要的 CSRF token
+  if (!user) return;
   $id('view-user').textContent = user.displayName;
   $id('mode-badge').classList.toggle('d-none', !isAnalysis());
   try {

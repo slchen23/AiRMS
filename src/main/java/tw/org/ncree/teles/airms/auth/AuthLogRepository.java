@@ -1,5 +1,6 @@
 package tw.org.ncree.teles.airms.auth;
 
+import io.vertx.core.json.DecodeException;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import java.sql.Connection;
@@ -37,7 +38,7 @@ public final class AuthLogRepository {
       ps.setString(2, clip(actor, 64));
       ps.setString(3, action);
       ps.setString(4, clip(target, 200));
-      ps.setString(5, detail == null ? null : clip(detail.encode(), 4000));
+      ps.setString(5, detailJson(detail));
       ps.setString(6, clip(ip, 64));
       ps.executeUpdate();
     }
@@ -83,7 +84,7 @@ public final class AuthLogRepository {
           String detail = rs.getString(5);
           out.add(new JsonObject().put("at", rs.getLong(1)).put("actor", rs.getString(2))
               .put("action", rs.getString(3)).put("target", rs.getString(4))
-              .put("detail", detail == null ? null : new JsonObject(detail)).put("ip", rs.getString(6)));
+              .put("detail", parseDetail(detail)).put("ip", rs.getString(6)));
         }
       }
     }
@@ -96,6 +97,35 @@ public final class AuthLogRepository {
       if (a instanceof Long l) ps.setLong(i + 1, l);
       else if (a instanceof Integer n) ps.setInt(i + 1, n);
       else ps.setString(i + 1, (String) a);
+    }
+  }
+
+  /** detail_json 最多存這麼多字。 */
+  static final int DETAIL_MAX = 4000;
+
+  /**
+   * 操作細節轉成要存的 JSON。超過 {@link #DETAIL_MAX} 時不能直接截斷（會變成不合法的 JSON，
+   * 讀取時整頁失敗），改存 {@code {"truncated":true,"text":"<原 JSON 前段>"}}。
+   */
+  static String detailJson(JsonObject detail) {
+    if (detail == null) return null;
+    String json = detail.encode();
+    if (json.length() <= DETAIL_MAX) return json;
+    int keep = DETAIL_MAX - 40;
+    while (true) {
+      String out = new JsonObject().put("truncated", true).put("text", json.substring(0, keep)).encode();
+      if (out.length() <= DETAIL_MAX) return out;
+      keep -= out.length() - DETAIL_MAX;   // 引號、反斜線跳脫後會變長，縮短後再試
+    }
+  }
+
+  /** 讀回 detail_json；舊版直接截斷留下的不完整 JSON 改以文字呈現，不讓整個查詢失敗。 */
+  static JsonObject parseDetail(String detail) {
+    if (detail == null) return null;
+    try {
+      return new JsonObject(detail);
+    } catch (DecodeException e) {
+      return new JsonObject().put("truncated", true).put("text", detail);
     }
   }
 

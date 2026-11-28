@@ -2,7 +2,7 @@ import {
   api, confirmDialog, dateInputToMs, DT_LANGUAGE, fmtDate, fmtTime, h, handleAuthError, isoDate, ROLE_LABEL,
   showAlert, toast, withBusy, $,
 } from './common.js';
-import { initUser, renderShell } from './layout.js';
+import { renderShell, requireUser } from './layout.js';
 import { createDayBar, isoToMs } from './date-bar.js';
 
 const { DataTable } = window;
@@ -262,11 +262,8 @@ document.querySelectorAll('button[data-bs-toggle="tab"]').forEach((tab) => {
 // ---------------------------------------------------------------- 啟動
 
 (async () => {
-  const me = await initUser(shell);
-  if (!me) {
-    location.href = '/login.html?next=/admin-sessions.html';
-    return;
-  }
+  const me = await requireUser(shell);
+  if (!me) return;
   // 預設最近 7 天；換日期就重新查詢（帳號、結果等條件仍按「查詢」）
   loginBar = createDayBar($('#l-dates'), { spans: [1, 7, 30], span: 7, param: 'l',
     onChange: () => loadLogins().catch(fail) });
