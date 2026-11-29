@@ -63,6 +63,7 @@
       <h2 class="airms-box-title">步驟 3：下載</h2>
       <div class="airms-meta"><span id="row-estimate">—</span></div>
       <button type="button" class="btn btn-warning fw-bold" id="download-btn" disabled>下載</button>
+      <div id="download-progress" class="mt-2" aria-live="polite"></div>
       <div class="airms-error" id="download-error" role="alert"></div>
       <div class="airms-hint">CSV 檔（Excel 可直接開啟）：每一列是一個匝道在一個時間點的 RMS 運作資料；最後一欄「AI 儀控時制」在時制檔接收完成前是空白。</div>
     </div>
@@ -80,6 +81,7 @@
           <p class="mb-1">儲存位置：瀏覽器的下載資料夾（通常是「下載」資料夾；瀏覽器若設定為每次詢問，則是您選擇的位置）</p>
           <p class="mb-0 text-secondary" id="done-rows"></p>
           <div class="mt-2 mb-0 text-warning-emphasis" id="done-missing" hidden></div>
+          <p class="mt-2 mb-0 small">沒有看到檔案時，可按 <a id="done-again" href="#" download>重新下載</a>（10 分鐘內有效）。</p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-primary" data-bs-dismiss="modal">關閉</button>

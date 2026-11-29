@@ -1,24 +1,17 @@
 package tw.org.ncree.teles.airms.http;
 
-import io.vertx.core.Future;
-import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import tw.org.ncree.teles.airms.auth.AuthService;
 import tw.org.ncree.teles.airms.auth.Permission;
+import tw.org.ncree.teles.airms.query.ExportJobs;
 import tw.org.ncree.teles.airms.query.RmsExportService.InvalidRequestException;
 import tw.org.ncree.teles.airms.query.VdQueryService;
 
@@ -31,11 +24,12 @@ import tw.org.ncree.teles.airms.query.VdQueryService;
  *   <li>POST /api/vdquery/vd：{ids, from, to, format:"gz"|"csv", fill} → VD 車道資料</li>
  *   <li>POST /api/vdquery/summary：{from, to} → VD 來源每期摘要（CSV）</li>
  *   <li>POST /api/vdquery/section：{ids, from, to, format, fill} → 路段資料</li>
+ *   <li>以上三個都回 202 {jobId}，在背景產生；GET /api/vdquery/jobs/{id}（進度）、GET …/{id}/file（取檔）、
+ *       DELETE …/{id}（取消），見 ExportJobsApi</li>
  * </ul>
- * 每次下載寫入操作紀錄（VD_QUERY）。清單選取頁與地圖選取頁共用；有兩個權限之一即可呼叫。
+ * 第一次取得檔案時寫入操作紀錄（VD_QUERY）。清單選取頁與地圖選取頁共用；有兩個權限之一即可呼叫。
  */
 final class VdQueryApi {
-  private static final Logger log = LogManager.getLogger(VdQueryApi.class);
   private static final int MAX_IDS = 3000;
 
   private final VdQueryService service;
@@ -56,6 +50,7 @@ final class VdQueryApi {
     router.post("/api/vdquery/vd").handler(this::vd);
     router.post("/api/vdquery/summary").handler(this::summary);
     router.post("/api/vdquery/section").handler(this::section);
+    ExportJobsApi.mount(router, "/api/vdquery/jobs", service.jobs(), auth);
   }
 
   /** API：「VD／路段查詢」（清單選取）或「VD／路段地圖選取」任一權限即可（兩頁下載共用）。200 可用、401 需登入、403 沒有權限。 */
@@ -93,7 +88,7 @@ final class VdQueryApi {
     } catch (InvalidRequestException e) {
       throw new Http.BadRequest(e.getMessage());
     }
-    send(ctx, b, "VD", req.ids().size(), service.exportVd(req));
+    start(ctx, audit -> service.startVd(ExportJobsApi.owner(ctx), req, audit), audit(b, "VD", req.ids().size()));
   }
 
   private void summary(RoutingContext ctx) {
@@ -104,7 +99,7 @@ final class VdQueryApi {
     } catch (InvalidRequestException e) {
       throw new Http.BadRequest(e.getMessage());
     }
-    send(ctx, b, "VD_SUMMARY", 0, service.exportSummary(r));
+    start(ctx, audit -> service.startSummary(ExportJobsApi.owner(ctx), r, audit), audit(b, "VD_SUMMARY", 0));
   }
 
   private void section(RoutingContext ctx) {
@@ -115,34 +110,35 @@ final class VdQueryApi {
     } catch (InvalidRequestException e) {
       throw new Http.BadRequest(e.getMessage());
     }
-    send(ctx, b, "SECTION", req.ids().size(), service.exportSection(req));
+    service.startSection(ExportJobsApi.owner(ctx), req, audit(b, "SECTION", req.ids().size())).onComplete(ar -> {
+      if (ar.succeeded()) {
+        ExportJobsApi.accepted(ctx, ar.result());
+      } else if (ar.cause() instanceof ExportJobs.BusyException e) {
+        ExportJobsApi.busy(ctx, e);
+      } else {
+        Http.fail(ctx, ar.cause());
+      }
+    });
   }
 
-  private void send(RoutingContext ctx, JsonObject b, String kind, int count, Future<VdQueryService.Result> f) {
-    AuthService.Principal p = Http.principal(ctx);
-    Future<VdQueryService.Result> mapped = f.recover(e -> Future.failedFuture(
-        e instanceof InvalidRequestException ire ? new Http.BadRequest(ire.getMessage()) : e));
-    Http.respond(ctx, mapped, result -> {
-      if (ctx.response().closed()) {
-        deleteQuietly(result.file());
-        return;
-      }
-      auth.audit(p, "VD_QUERY", kind, new JsonObject().put("from", b.getString("from")).put("to", b.getString("to"))
-          .put("count", count).put("format", b.getString("format", "csv")).put("fill", b.getValue("fill"))
-          .put("rows", result.rows()).put("present", result.present()), Http.ip(ctx))
-          .onFailure(e -> log.warn("記錄下載操作失敗：{}", e.getMessage()));
-      String name = result.fileName();
-      ctx.response()
-          .putHeader(HttpHeaders.CONTENT_TYPE, name.endsWith(".gz") ? "application/gzip" : "text/csv; charset=utf-8")
-          .putHeader("Content-Disposition", "attachment; filename=\"" + name + "\"; filename*=UTF-8''"
-              + URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20"))
-          .putHeader("X-Airms-Rows", String.valueOf(result.rows()))
-          .putHeader("X-Airms-Rows-Present", String.valueOf(result.present()))
-          .putHeader("X-Airms-Missing-Months", String.join(",", result.missingMonths()))
-          .putHeader("X-Airms-File-Name", name)
-          .sendFile(result.file().toString())
-          .onComplete(ar -> deleteQuietly(result.file()));
-    });
+  @FunctionalInterface
+  private interface Starter {
+    ExportJobs.Job start(ExportJobs.Audit audit) throws ExportJobs.BusyException;
+  }
+
+  private static void start(RoutingContext ctx, Starter starter, ExportJobs.Audit audit) {
+    try {
+      ExportJobsApi.accepted(ctx, starter.start(audit));
+    } catch (ExportJobs.BusyException e) {
+      ExportJobsApi.busy(ctx, e);
+    }
+  }
+
+  /** 第一次取得檔案時寫的操作紀錄（VD_QUERY），欄位與改成背景工作前相同。 */
+  private static ExportJobs.Audit audit(JsonObject b, String kind, int count) {
+    return new ExportJobs.Audit("VD_QUERY", kind, out -> new JsonObject().put("from", b.getString("from"))
+        .put("to", b.getString("to")).put("count", count).put("format", b.getString("format", "csv"))
+        .put("fill", b.getValue("fill")).put("rows", out.rows()).put("present", out.rowsWithData()));
   }
 
   private static List<String> ids(JsonObject b) {
@@ -182,14 +178,6 @@ final class VdQueryApi {
       return LocalDateTime.parse(s.trim());
     } catch (DateTimeParseException e) {
       throw new Http.BadRequest(label + "時間格式錯誤");
-    }
-  }
-
-  private static void deleteQuietly(Path f) {
-    try {
-      Files.deleteIfExists(f);
-    } catch (java.io.IOException e) {
-      log.warn("刪除下載暫存檔失敗：{}", e.getMessage());
     }
   }
 }

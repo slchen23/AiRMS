@@ -2,8 +2,9 @@
 // 補上缺漏期、預估列數與下載。兩頁只差在「怎麼選 VD／路段」，下載的原則與 API 完全相同。
 // 兩頁使用相同的元素 id：avail、time-from、time-to、[data-range]、input[name=format]、fill、download-btn、
 // estimate、download-result、#kind-tabs。
-import { apiDownload, ApiError, fmtTime, h, handleAuthError, isAnalysis } from './common.js';
+import { ApiError, fmtTime, h, handleAuthError, isAnalysis } from './common.js';
 import { createShiftButtons } from './date-bar.js';
+import { createJobProgress, fileUrl, runExportJob } from './export-job.js';
 
 const $id = (id) => document.getElementById(id);
 const HOUR = 3_600_000;
@@ -205,12 +206,21 @@ export function setupDownload(catalog, getKind, getSelection) {
     else refreshEstimate();
   }
 
+  // 送出後在背景產生，進度區顯示排隊與進度、可以取消；完成後瀏覽器直接下載
+  const JOBS = '/api/vdquery/jobs';
+  let job = null;
+  const progress = createJobProgress($id('download-progress'), () => job && job.cancel());
+
+  function failed(message) {
+    return h('div', { class: 'alert alert-danger py-2 mb-0' }, `下載失敗：${message}`);
+  }
+
   $id('download-btn').addEventListener('click', async () => {
     if (busy || problem()) return;
     const result = $id('download-result');
     result.replaceChildren();
+    progress.clear();
     setBusy(true);
-    const started = Date.now();
     const kind = getKind();
     try {
       const body = { from: isoLocal(fromPicker.selectedDates[0]), to: isoLocal(toPicker.selectedDates[0]) };
@@ -219,31 +229,36 @@ export function setupDownload(catalog, getKind, getSelection) {
         url = kind === 'vd' ? '/api/vdquery/vd' : '/api/vdquery/section';
         Object.assign(body, { ids: getSelection().ids, format: format(), fill: $id('fill').checked });
       }
-      const { blob, headers } = await apiDownload(url, body);
-      const name = headers.get('X-Airms-File-Name') || 'airms-vd.csv';
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-      const rows = Number(headers.get('X-Airms-Rows') || 0);
-      const present = Number(headers.get('X-Airms-Rows-Present') || 0);
-      const missing = (headers.get('X-Airms-Missing-Months') || '').split(',').filter(Boolean);
-      const secs = ((Date.now() - started) / 1000).toFixed(1);
-      const msg = [h('div', null, h('strong', null, name), `：共 ${nf.format(rows)} 列`,
-        kind === 'summary' ? '' : `，有資料 ${nf.format(present)} 列、缺 ${nf.format(rows - present)} 列`,
+      job = runExportJob(url, JOBS, body, progress.update);
+      const s = await job.result;
+      progress.clear();
+      if (s.state === 'CANCELLED') {
+        result.replaceChildren(h('div', { class: 'alert alert-secondary py-2 mb-0' }, s.message || '已取消'));
+        return;
+      }
+      if (s.state !== 'DONE') {
+        result.replaceChildren(failed(s.message || '系統錯誤'));
+        return;
+      }
+      const missing = s.missingMonths || [];
+      const secs = (s.elapsedMs / 1000).toFixed(1);
+      const msg = [h('div', null, h('strong', null, s.fileName), `：共 ${nf.format(s.rows)} 列`,
+        kind === 'summary' ? '' : `，有資料 ${nf.format(s.rowsWithData)} 列、缺 ${nf.format(s.rows - s.rowsWithData)} 列`,
         `（${secs} 秒，已存到瀏覽器的下載資料夾）`)];
       if (missing.length) {
         msg.push(h('div', { class: 'text-warning-emphasis' }, `${missing.map(ym).join('、')} 讀不到月檔（SD 卡與外接硬碟都沒有），`
           + '這些月份沒有輸出。'));
       }
+      msg.push(h('div', { class: 'small' }, '沒有看到檔案時，可按 ',
+        h('a', { href: fileUrl(JOBS, s.id), download: '' }, '重新下載'), '（10 分鐘內有效）。'));
       result.replaceChildren(h('div', { class: `alert ${missing.length ? 'alert-warning' : 'alert-success'} py-2 mb-0` },
         ...msg));
     } catch (e) {
+      progress.clear();
       if (handleAuthError(e)) return;
-      result.replaceChildren(h('div', { class: 'alert alert-danger py-2 mb-0' },
-        `下載失敗：${e instanceof ApiError ? e.message : '系統錯誤'}`));
+      result.replaceChildren(failed(e instanceof ApiError ? e.message : '系統錯誤'));
     } finally {
+      job = null;
       setBusy(false);
     }
   });

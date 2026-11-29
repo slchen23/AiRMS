@@ -1,8 +1,9 @@
 // 資料下載頁 query.html（依簡報第 4～7 頁）：步驟 1 在路網圖上選匝道格，步驟 2 選時間起迄（整點），
 // 步驟 3 下載 CSV。下載完成跳出提示，關閉提示後所有設定恢復預設值。
-import { api, apiDownload, ApiError, confirmDialog, fmtTime, h, handleAuthError, isAnalysis, requireLogin } from './common.js';
+import { api, ApiError, confirmDialog, fmtTime, h, handleAuthError, isAnalysis, requireLogin } from './common.js';
 import { renderNetwork } from './network-svg.js';
 import { createShiftButtons } from './date-bar.js';
+import { createJobProgress, fileUrl, runExportJob } from './export-job.js';
 
 const HOUR = 3_600_000;
 const $id = (id) => document.getElementById(id);
@@ -313,7 +314,7 @@ function setBusy(on) {
   busy = on;
   const btn = $id('download-btn');
   btn.replaceChildren(on ? Object.assign(document.createElement('span'),
-    { className: 'spinner-border spinner-border-sm me-1' }) : '', on ? '下載中…' : '下載');
+    { className: 'spinner-border spinner-border-sm me-1' }) : '', on ? '產生中…' : '下載');
   document.querySelectorAll('#step1 input, #step2 input').forEach((i) => { i.disabled = on; });
   refreshEstimate();
 }
@@ -345,10 +346,16 @@ function showMissingMonths(units) {
   box.hidden = lines.length === 0;
 }
 
+// 步驟 3：送出後在背景產生，進度區顯示排隊與進度、可以取消；完成後瀏覽器直接下載
+const JOBS = '/api/query/jobs';
+let job = null;
+const progress = createJobProgress($id('download-progress'), () => job && job.cancel());
+
 $id('download-btn').addEventListener('click', async () => {
   const est = estimate();
   if (!est || busy) return;
   $id('download-error').textContent = '';
+  progress.clear();
   setBusy(true);
   try {
     const body = {
@@ -357,31 +364,34 @@ $id('download-btn').addEventListener('click', async () => {
       to: isoLocal(toPicker.selectedDates[0]),
       interval: intervalMin(),
     };
-    const { blob, headers } = await apiDownload('/api/query/rms', body);
-    const name = headers.get('X-Airms-File-Name') || 'airms-rms.csv';
-    const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement('a'), { href: url, download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    const rows = Number(headers.get('X-Airms-Rows') || 0);
-    const withData = Number(headers.get('X-Airms-Rows-With-Data') || 0);
-    $id('done-name').textContent = name;
-    $id('done-rows').textContent = `共 ${nf.format(rows)} 列，其中 ${nf.format(withData)} 列有 RMS 資料`
-      + `${withData < rows ? '（沒有資料的時間點，RMS 欄位是空白）' : ''}。`;
-    showMissingMonths((headers.get('X-Airms-Missing-Months') || '').split(',').filter(Boolean));
-    window.bootstrap.Modal.getOrCreateInstance($id('done-modal')).show();
+    job = runExportJob('/api/query/rms', JOBS, body, progress.update);
+    const s = await job.result;
+    if (s.state === 'DONE') {
+      $id('done-name').textContent = s.fileName;
+      $id('done-rows').textContent = `共 ${nf.format(s.rows)} 列，其中 ${nf.format(s.rowsWithData)} 列有 RMS 資料`
+        + `${s.rowsWithData < s.rows ? '（沒有資料的時間點，RMS 欄位是空白）' : ''}。`;
+      $id('done-again').href = fileUrl(JOBS, s.id);
+      showMissingMonths(s.missingMonths || []);
+      window.bootstrap.Modal.getOrCreateInstance($id('done-modal')).show();
+    } else if (s.state === 'CANCELLED') {
+      progress.update(s);
+    } else {
+      progress.clear();
+      $id('download-error').textContent = `下載失敗：${s.message || '系統錯誤'}`;
+    }
   } catch (e) {
+    progress.clear();
     if (handleAuthError(e)) return;
     $id('download-error').textContent = `下載失敗：${e instanceof ApiError ? e.message : '系統錯誤'}`;
   } finally {
+    job = null;
     setBusy(false);
   }
 });
 
 // 同簡報：提示畫面關閉後，所有設定值恢復成預設值
 $id('done-modal').addEventListener('hidden.bs.modal', async () => {
+  progress.clear();
   selectAll(false);
   await loadAvailability();
   resetTimes();

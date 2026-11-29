@@ -3,6 +3,7 @@ package tw.org.ncree.teles.airms.query;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.vertx.core.Future;
@@ -16,6 +17,7 @@ import java.sql.PreparedStatement;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -296,5 +298,94 @@ class RmsExportServiceTest {
     assertEquals("'+1", RmsExportService.csv("+1"));
     assertEquals("\"a,b\"", RmsExportService.csv("a,b"));
     assertEquals("\"'=HYPERLINK(\"\"x\"\")\"", RmsExportService.csv("=HYPERLINK(\"x\")"));
+  }
+
+  // ---------------------------------------------------------------- 背景工作：進度與取消
+
+  /** 頭份南北、造橋北上 3 格，10/31 23:55～11/01 00:10 每 5 分鐘：12 列，其中 4 列有資料。 */
+  private record Fixture(Vertx vertx, MonthlyStore store, Path out, RmsExportService svc,
+                         RmsExportService.Request req) {
+    void close() throws Exception {
+      await(svc.close());
+      await(store.closeAll());
+      await(vertx.close());
+    }
+  }
+
+  private static Fixture fixture() throws Exception {
+    Vertx vertx = Vertx.vertx();
+    NetworkConfig net = NetworkConfig.load(null);
+    MonthlyStore store = new MonthlyStore(vertx, Series.RMS, Files.createTempDirectory("airms-exp-p"));
+    Path out = Files.createTempDirectory("airms-exp-out");
+    RmsExportService svc = new RmsExportService(vertx, store, null, null, net::json, out,
+        () -> taipei(2026, 11, 7, 15, 0, 0));
+    rec(store, TOUFEN_S, taipei(2026, 10, 31, 23, 54, 56), "閃黃", "");
+    rec(store, TOUFEN_S, taipei(2026, 10, 31, 23, 59, 56), "紅", "");
+    rec(store, TOUFEN_S, taipei(2026, 11, 1, 0, 3, 56), "綠", "");
+    rec(store, TOUFEN_N, taipei(2026, 10, 31, 23, 58, 0), "閃黃", "");
+    List<RmsExportService.Cell> cells = svc.resolve(List.of("n1-110400-s#0", "n1-110400-n#0", "n1-118000-n#0"));
+    RmsExportService.Request req = new RmsExportService.Request(cells, taipei(2026, 10, 31, 23, 55, 0),
+        taipei(2026, 11, 1, 0, 10, 0), 5);
+    return new Fixture(vertx, store, out, svc, req);
+  }
+
+  private static boolean noPartFiles(Path dir) throws Exception {
+    try (var s = Files.list(dir)) {
+      return s.noneMatch(f -> f.getFileName().toString().endsWith(".part"));
+    }
+  }
+
+  @Test
+  void writeReportsProgress() throws Exception {
+    Fixture fx = fixture();
+    try {
+      TestProgress tp = new TestProgress();
+      RmsExportService.Result r = fx.svc().write(fx.req(), tp);
+      assertEquals(12, r.rows());
+      assertEquals(12, tp.total);
+      assertEquals(12, tp.done);
+      assertTrue(tp.checks >= 4, "每個時間點都要檢查取消");
+      Files.delete(r.file());
+    } finally {
+      fx.close();
+    }
+  }
+
+  @Test
+  void writeStopsWhenCancelledAndDeletesTempFile() throws Exception {
+    Fixture fx = fixture();
+    try {
+      assertThrows(CancellationException.class, () -> fx.svc().write(fx.req(), TestProgress.cancelling(2)));
+      assertTrue(noPartFiles(fx.out()), "取消後不能留下暫存檔");
+    } finally {
+      fx.close();
+    }
+  }
+
+  @Test
+  void startExportRunsInBackground() throws Exception {
+    Fixture fx = fixture();
+    try {
+      ExportJobs.Audit audit = new ExportJobs.Audit("DATA_DOWNLOAD", "RMS",
+          out -> new JsonObject().put("rows", out.rows()));
+      ExportJobs.Job job = fx.svc().startExport("s1", fx.req(), audit);
+      long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+      while (job.state() != ExportJobs.State.DONE) {
+        assertTrue(System.nanoTime() < end, "等不到完成，目前 " + job.state());
+        Thread.sleep(10);
+      }
+      ExportJobs.Output out = job.output();
+      assertEquals(RmsExportService.fileName(fx.req()), out.fileName());
+      assertEquals(12, out.rows());
+      assertEquals(4, out.rowsWithData());
+      assertEquals(13, Files.readAllLines(out.file(), StandardCharsets.UTF_8).size());
+      assertEquals(12, job.audit().detail().apply(out).getLong("rows"));
+      assertEquals("列", job.toJson().getString("unit"));
+      assertEquals(12, job.toJson().getLong("total"));
+      assertEquals(12, job.toJson().getLong("done"));
+      assertTrue(fx.svc().jobs().find(job.id(), "s1") != null);
+    } finally {
+      fx.close();
+    }
   }
 }

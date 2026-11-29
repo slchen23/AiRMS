@@ -3,6 +3,7 @@ package tw.org.ncree.teles.airms.query;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static tw.org.ncree.teles.airms.query.RmsExportServiceTest.await;
 import static tw.org.ncree.teles.airms.query.RmsExportServiceTest.invalid;
@@ -23,6 +24,9 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
@@ -351,6 +355,149 @@ class VdQueryServiceTest {
       await(section.closeAll());
     } finally {
       await(vertx.close());
+    }
+  }
+
+  // ---------------------------------------------------------------- 背景工作：進度與取消
+
+  /**
+   * 與 exportsLanesSummaryAndSectionsAcrossMonths 相同的資料：VD 4 期（跨月、含一個更正版），A 兩個車道、B 一個；
+   * 路段 2 期（10 月、11 月）2 段。
+   */
+  private record Fixture(Vertx vertx, MonthlyStore vd, MonthlyStore section, Path out, VdQueryService svc,
+                         VdQueryService.Range range) {
+    VdQueryService.VdRequest vdReq(boolean fill) throws Exception {
+      return new VdQueryService.VdRequest(svc.vdIds(List.of(B, A)), range, VdQueryService.Format.GZ, fill);
+    }
+
+    VdQueryService.SectionRequest secReq() throws Exception {
+      return new VdQueryService.SectionRequest(svc.sectionIds(List.of("1|4|126200|110400", "1|3|110400|126200")),
+          range, VdQueryService.Format.CSV, true);
+    }
+
+    void close() throws Exception {
+      await(svc.close());
+      await(vd.closeAll());
+      await(section.closeAll());
+      await(vertx.close());
+    }
+  }
+
+  private static Fixture fixture() throws Exception {
+    Vertx vertx = Vertx.vertx();
+    AtomicLong now = new AtomicLong(taipei(2026, 11, 1, 1, 30, 0));
+    MonthlyStore vd = new MonthlyStore(vertx, Series.VD, Files.createTempDirectory("vdq-vd"));
+    MonthlyStore section = new MonthlyStore(vertx, Series.SECTION, Files.createTempDirectory("vdq-sec"));
+    Path out = Files.createTempDirectory("vdq-out");
+    VdQueryService svc = new VdQueryService(vertx, vd, section, null, NetworkConfig.load(null), null, out, now::get);
+    long t1 = taipei(2026, 10, 31, 23, 52, 0);
+    long t2 = taipei(2026, 10, 31, 23, 57, 0);
+    long t3 = taipei(2026, 11, 1, 0, 2, 0);
+    snap(vd, t1, t1 + 200_000, new D(A, "0", new L("1", "1", 91), new L("2", "1", 88)), new D(B, "0", new L("1", "1", 60)));
+    snap(vd, t2, t2 + 201_000, new D(A, "0", new L("1", "1", 92)));
+    snap(vd, t3, t3 + 202_000, new D(A, "0", new L("1", "1", 93), new L("2", "1", 87)), new D(B, "1", new L("1", "0", 0)));
+    snap(vd, t3, t3 + 262_000, new D(A, "0", new L("1", "1", 94), new L("2", "1", 87)));
+    sec(section, "1", "3", 110400, 126200, t1, 90);
+    sec(section, "1", "4", 126200, 110400, t1, 70);
+    sec(section, "1", "3", 110400, 126200, t3, 85);
+    VdQueryService.Range range = svc.range(LocalDateTime.of(2026, 10, 31, 23, 0), LocalDateTime.of(2026, 11, 1, 1, 0));
+    return new Fixture(vertx, vd, section, out, svc, range);
+  }
+
+  private static boolean noPartFiles(Path dir) throws Exception {
+    try (var s = Files.list(dir)) {
+      return s.noneMatch(f -> f.getFileName().toString().endsWith(".part"));
+    }
+  }
+
+  private static void awaitDone(ExportJobs.Job job) throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (job.state() != ExportJobs.State.DONE) {
+      assertTrue(System.nanoTime() < end, "等不到完成，目前 " + job.state() + " " + job.toJson().getString("message"));
+      Thread.sleep(10);
+    }
+  }
+
+  @Test
+  void writersReportProgress() throws Exception {
+    Fixture fx = fixture();
+    try {
+      TestProgress fill = new TestProgress();
+      VdQueryService.Result r = fx.svc().writeVd(fx.vdReq(true), fill);
+      assertEquals(12, r.rows());
+      assertEquals(12, fill.total);                      // 4 期 × 3 個車道
+      assertEquals(12, fill.done);
+      Files.delete(r.file());
+
+      TestProgress noFill = new TestProgress();
+      r = fx.svc().writeVd(fx.vdReq(false), noFill);
+      assertEquals(4, noFill.total);                     // 不補缺漏：以期數計
+      assertEquals(4, noFill.done);
+      Files.delete(r.file());
+
+      TestProgress summary = new TestProgress();
+      r = fx.svc().writeSummary(fx.range(), summary);
+      assertEquals(-1, summary.total);                   // 摘要不先算總數
+      assertEquals(r.rows(), summary.done);
+      Files.delete(r.file());
+
+      TestProgress sec = new TestProgress();
+      r = fx.svc().writeSection(fx.secReq(), Map.of(), sec);
+      assertEquals(4, r.rows());
+      assertEquals(4, sec.total);                        // 2 期 × 2 段
+      assertEquals(4, sec.done);
+      Files.delete(r.file());
+    } finally {
+      fx.close();
+    }
+  }
+
+  @Test
+  void writersStopWhenCancelledAndDeleteTempFile() throws Exception {
+    Fixture fx = fixture();
+    try {
+      // 第一輪每個月份檢查一次（10、11 月），之後每期一次：第 4 次檢查時已建立暫存檔
+      assertThrows(CancellationException.class, () -> fx.svc().writeVd(fx.vdReq(true), TestProgress.cancelling(3)));
+      assertTrue(noPartFiles(fx.out()), "VD：取消後不能留下暫存檔");
+      assertThrows(CancellationException.class, () -> fx.svc().writeSummary(fx.range(), TestProgress.cancelling(1)));
+      assertTrue(noPartFiles(fx.out()), "摘要：取消後不能留下暫存檔");
+      assertThrows(CancellationException.class,
+          () -> fx.svc().writeSection(fx.secReq(), Map.of(), TestProgress.cancelling(3)));
+      assertTrue(noPartFiles(fx.out()), "路段：取消後不能留下暫存檔");
+    } finally {
+      fx.close();
+    }
+  }
+
+  @Test
+  void startJobsRunInBackground() throws Exception {
+    Fixture fx = fixture();
+    try {
+      ExportJobs.Audit audit = new ExportJobs.Audit("VD_QUERY", "VD", out -> new JsonObject().put("rows", out.rows()));
+      ExportJobs.Job vdJob = fx.svc().startVd("s1", fx.vdReq(true), audit);
+      awaitDone(vdJob);
+      assertEquals("airms-vd_20261031-23_20261101-01_2vd.csv.gz", vdJob.output().fileName());
+      assertEquals(12, vdJob.output().rows());
+      assertEquals(9, vdJob.output().rowsWithData());
+      assertEquals("列", vdJob.toJson().getString("unit"));
+
+      ExportJobs.Job noFill = fx.svc().startVd("s2", fx.vdReq(false), audit);
+      awaitDone(noFill);
+      assertEquals("期", noFill.toJson().getString("unit"));
+
+      ExportJobs.Job summary = fx.svc().startSummary("s3", fx.range(), audit);
+      awaitDone(summary);
+      assertEquals(4, summary.output().rows());
+      assertEquals("期", summary.toJson().getString("unit"));
+
+      ExportJobs.Job section = await(fx.svc().startSection("s4", fx.secReq(), audit));
+      awaitDone(section);
+      assertEquals(4, section.output().rows());
+      assertEquals(3, section.output().rowsWithData());
+      assertTrue(section.output().fileName().startsWith("airms-section_"));
+      assertTrue(fx.svc().jobs().find(section.id(), "s4") != null);
+    } finally {
+      fx.close();
     }
   }
 }

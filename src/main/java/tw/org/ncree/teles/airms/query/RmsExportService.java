@@ -122,6 +122,7 @@ public final class RmsExportService {
   private final Path exportDir;
   private final LongSupplier clock;
   private final WorkerExecutor worker;
+  private final ExportJobs jobs;
 
   /**
    * @param network 目前的路網（套用「路網匝道」修改後），用來決定可選的格子與匝道名稱
@@ -139,10 +140,11 @@ public final class RmsExportService {
     this.exportDir = exportDir;
     this.clock = clock;
     this.worker = vertx.createSharedWorkerExecutor("airms-export", 1, 30, TimeUnit.MINUTES);
+    this.jobs = new ExportJobs(vertx, worker, "airms-export", clock);
   }
 
   public Future<Void> close() {
-    return worker.close();
+    return jobs.close().compose(v -> worker.close());
   }
 
   /** 目前路網上所有可選的格子（「外」與隱藏的匝道不含），依國道、方向、里程排序。 */
@@ -215,14 +217,30 @@ public final class RmsExportService {
 
   /** 產生 CSV 暫存檔（呼叫端送出後刪除）。 */
   public Future<Result> export(Request req) {
-    return worker.executeBlocking(() -> write(req), true);
+    return worker.executeBlocking(() -> write(req, ExportProgress.NONE), true);
+  }
+
+  /** 下載工作（排隊、進度、取消；頁面用）。 */
+  public ExportJobs jobs() {
+    return jobs;
+  }
+
+  /** 在背景產生下載檔：馬上回傳工作，頁面查詢進度、完成後取檔（單位：列）。 */
+  public ExportJobs.Job startExport(String owner, Request req, ExportJobs.Audit audit) throws ExportJobs.BusyException {
+    String name = fileName(req);
+    return jobs.submit(owner, "列", audit, p -> {
+      Result r = write(req, p);
+      return new ExportJobs.Output(r.file(), name, r.rows(), r.rowsWithData(), r.missingMonths());
+    });
   }
 
   // ---------------------------------------------------------------- 產生檔案
 
   private record Rec(long timeMs, String[] values) { }
 
-  private Result write(Request req) throws Exception {
+  /** 產生 CSV 暫存檔；p 回報進度（總數＝列數），每個時間點檢查一次是否已取消（取消時刪除暫存檔）。 */
+  Result write(Request req, ExportProgress p) throws Exception {
+    p.total(req.rows());
     Files.createDirectories(exportDir);
     cleanOldTemp();
     Path file = Files.createTempFile(exportDir, "rms-", ".csv.part");
@@ -240,15 +258,17 @@ public final class RmsExportService {
       long readFrom = req.fromMs() - STALE_MS;
       for (long chunk = req.fromMs(); chunk <= req.toMs(); chunk += CHUNK_MS) {
         long chunkEnd = Math.min(chunk + CHUNK_MS, req.toMs() + 1);    // 這一段的時間點 [chunk, chunkEnd)
+        p.checkCancelled();
         List<Rec> recs = new ArrayList<>();
         List<String> ids = new ArrayList<>();
         read(conns, readFrom, chunkEnd, wanted, recs, ids);
         readFrom = chunkEnd;
-        int p = 0;
+        int at = 0;
         for (long slot = chunk; slot < chunkEnd; slot += step) {
-          while (p < recs.size() && recs.get(p).timeMs() <= slot) {
-            latest.put(ids.get(p), recs.get(p));
-            p++;
+          p.checkCancelled();
+          while (at < recs.size() && recs.get(at).timeMs() <= slot) {
+            latest.put(ids.get(at), recs.get(at));
+            at++;
           }
           String slotText = text(slot, SLOT_FMT);
           for (Cell c : req.cells()) {
@@ -258,8 +278,9 @@ public final class RmsExportService {
             rows++;
             if (fresh) withData++;
           }
+          p.advance(req.cells().size());
         }
-        for (; p < recs.size(); p++) latest.put(ids.get(p), recs.get(p));   // 留給下一段的時間點
+        for (; at < recs.size(); at++) latest.put(ids.get(at), recs.get(at));   // 留給下一段的時間點
       }
     } catch (Exception e) {
       Files.deleteIfExists(file);

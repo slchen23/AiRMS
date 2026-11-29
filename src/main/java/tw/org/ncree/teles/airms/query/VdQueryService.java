@@ -119,6 +119,7 @@ public final class VdQueryService {
   private final Path exportDir;
   private final LongSupplier clock;
   private final WorkerExecutor worker;
+  private final ExportJobs jobs;
   /** 路網節點（交流道）名稱：國道|里程 → 名稱；即時資料沒有路段名稱時（剛啟動、分析模式）用這個。 */
   private final Map<String, String> nodeNames = new HashMap<>();
 
@@ -138,6 +139,7 @@ public final class VdQueryService {
     this.exportDir = exportDir;
     this.clock = clock;
     this.worker = vertx.createSharedWorkerExecutor("airms-vdexport", 1, 60, TimeUnit.MINUTES);
+    this.jobs = new ExportJobs(vertx, worker, "airms-vdexport", clock);
     JsonArray nodes = network == null ? null : network.json().getJsonArray("nodes");
     if (nodes != null) {
       for (Object o : nodes) {
@@ -149,7 +151,43 @@ public final class VdQueryService {
   }
 
   public Future<Void> close() {
-    return worker.close();
+    return jobs.close().compose(v -> worker.close());
+  }
+
+  /** 下載工作（排隊、進度、取消；頁面用）。 */
+  public ExportJobs jobs() {
+    return jobs;
+  }
+
+  private static ExportJobs.Output output(Result r) {
+    return new ExportJobs.Output(r.file(), r.fileName(), r.rows(), r.present(), r.missingMonths());
+  }
+
+  /** 在背景產生 VD 車道資料（單位：補缺漏時為列，否則為期）。 */
+  public ExportJobs.Job startVd(String owner, VdRequest req, ExportJobs.Audit audit) throws ExportJobs.BusyException {
+    return jobs.submit(owner, req.fill() ? "列" : "期", audit, p -> output(writeVd(req, p)));
+  }
+
+  /** 在背景產生 VD 來源每期摘要（單位：期，不先算總數）。 */
+  public ExportJobs.Job startSummary(String owner, Range r, ExportJobs.Audit audit) throws ExportJobs.BusyException {
+    return jobs.submit(owner, "期", audit, p -> output(writeSummary(r, p)));
+  }
+
+  /** 在背景產生路段資料：先取路段起訖名稱，再排隊（單位同 startVd）。排隊太多時 Future 失敗為 BusyException。 */
+  public Future<ExportJobs.Job> startSection(String owner, SectionRequest req, ExportJobs.Audit audit) {
+    return sectionNamesNow().compose(names -> {
+      try {
+        return Future.succeededFuture(jobs.submit(owner, req.fill() ? "列" : "期", audit,
+            p -> output(writeSection(req, names, p))));
+      } catch (ExportJobs.BusyException e) {
+        return Future.failedFuture(e);
+      }
+    });
+  }
+
+  private Future<Map<String, String[]>> sectionNamesNow() {
+    Future<JsonObject> names = live == null ? Future.succeededFuture(null) : live.get().otherwise((JsonObject) null);
+    return names.map(VdQueryService::sectionNames);
   }
 
   // ---------------------------------------------------------------- 條件
@@ -404,7 +442,7 @@ public final class VdQueryService {
   // ---------------------------------------------------------------- VD 車道資料
 
   public Future<Result> exportVd(VdRequest req) {
-    return worker.executeBlocking(() -> writeVd(req), true);
+    return worker.executeBlocking(() -> writeVd(req, ExportProgress.NONE), true);
   }
 
   private static List<String> vdHeader() {
@@ -419,7 +457,8 @@ public final class VdQueryService {
 
   private record Snap(long id, long feedMs, long receivedMs) { }
 
-  private Result writeVd(VdRequest req) throws Exception {
+  /** 進度：補缺漏時總數＝期數×車道數（列），否則＝期數；第一輪每個月份、之後每期檢查一次是否已取消。 */
+  Result writeVd(VdRequest req, ExportProgress p) throws Exception {
     Range r = req.range();
     Map<YearMonth, Connection> conns = new HashMap<>();
     List<String> missing = new ArrayList<>();
@@ -431,6 +470,7 @@ public final class VdQueryService {
     try {
       // 第一輪：各月份所選 VD 的車道（聯集）與期數，先算列數上限
       for (YearMonth m : monthsOf(r)) {
+        p.checkCancelled();
         Connection c = connection(conns, Series.VD, vd, m);
         if (c == null) {
           missing.add(Series.unit(m));
@@ -447,6 +487,7 @@ public final class VdQueryService {
       long laneCount = 0;
       for (String id : req.ids()) laneCount += Math.max(1, lanes.get(id).size());
       checkRows(periods * laneCount, periods, laneCount, "個車道", req.format());
+      p.total(req.fill() ? periods * laneCount : periods);
 
       Files.createDirectories(exportDir);
       cleanOldTemp();
@@ -489,6 +530,7 @@ public final class VdQueryService {
             Set<Long> devWanted = new HashSet<>(deviceIds.values());
             Set<Long> laneWanted = new HashSet<>(laneKeys.values());
             for (Snap s : snaps) {
+              p.checkCancelled();
               version = s.feedMs() == lastFeed ? version + 1 : 1;
               lastFeed = s.feedMs();
               Map<Long, String[]> devSamples = new HashMap<>();
@@ -526,6 +568,7 @@ public final class VdQueryService {
                   if (ls != null) present++;
                 }
               }
+              p.advance(req.fill() ? laneCount : 1);
             }
           }
         }
@@ -567,10 +610,11 @@ public final class VdQueryService {
   // ---------------------------------------------------------------- VD 來源每期摘要
 
   public Future<Result> exportSummary(Range r) {
-    return worker.executeBlocking(() -> writeSummary(r), true);
+    return worker.executeBlocking(() -> writeSummary(r, ExportProgress.NONE), true);
   }
 
-  private Result writeSummary(Range r) throws Exception {
+  /** 進度：不先算總數，每一期回報一次並檢查是否已取消。 */
+  Result writeSummary(Range r, ExportProgress p) throws Exception {
     Map<YearMonth, Connection> conns = new HashMap<>();
     List<String> missing = new ArrayList<>();
     Path file = null;
@@ -597,6 +641,7 @@ public final class VdQueryService {
             bindMonth(ps, r, m);
             try (ResultSet rs = ps.executeQuery()) {
               while (rs.next()) {
+                p.checkCancelled();
                 long feed = rs.getLong(1);
                 long received = rs.getLong(2);
                 String gap = "";
@@ -614,6 +659,7 @@ public final class VdQueryService {
                     String.valueOf(valid), String.valueOf(laneCount - valid), String.valueOf(rs.getInt(5)),
                     nz(rs.getString(6)), nz(rs.getString(7))));
                 rows++;
+                p.advance(1);
               }
             }
           }
@@ -637,8 +683,8 @@ public final class VdQueryService {
   // ---------------------------------------------------------------- 路段資料
 
   public Future<Result> exportSection(SectionRequest req) {
-    Future<JsonObject> names = live == null ? Future.succeededFuture(null) : live.get().otherwise((JsonObject) null);
-    return names.compose(j -> worker.executeBlocking(() -> writeSection(req, sectionNames(j)), true));
+    return sectionNamesNow().compose(names -> worker.executeBlocking(
+        () -> writeSection(req, names, ExportProgress.NONE), true));
   }
 
   private static List<String> sectionHeader() {
@@ -648,7 +694,8 @@ public final class VdQueryService {
     return h;
   }
 
-  private Result writeSection(SectionRequest req, Map<String, String[]> names) throws Exception {
+  /** 進度：補缺漏時總數＝期數×段數（列），否則＝期數；第一輪每個月份、之後每期檢查一次是否已取消。 */
+  Result writeSection(SectionRequest req, Map<String, String[]> names, ExportProgress p) throws Exception {
     Range r = req.range();
     Map<YearMonth, Connection> conns = new HashMap<>();
     List<String> missing = new ArrayList<>();
@@ -659,6 +706,7 @@ public final class VdQueryService {
     Path file = null;
     try {
       for (YearMonth m : monthsOf(r)) {
+        p.checkCancelled();
         Connection c = connection(conns, Series.SECTION, section, m);
         if (c == null) {
           missing.add(Series.unit(m));
@@ -668,6 +716,8 @@ public final class VdQueryService {
             + "WHERE feed_time_ms >= ? AND feed_time_ms < ?", r, m);
       }
       checkRows(periods * req.ids().size(), periods, req.ids().size(), "個路段", req.format());
+      p.total(req.fill() ? periods * req.ids().size() : periods);
+      long perPeriod = req.fill() ? req.ids().size() : 1;
 
       Files.createDirectories(exportDir);
       cleanOldTemp();
@@ -694,9 +744,11 @@ public final class VdQueryService {
                 while (rs.next()) {
                   long feed = rs.getLong(5);
                   if (feed != current && current != Long.MIN_VALUE) {
+                    p.checkCancelled();
                     long[] n = writePeriod(w, current, req, info, period);
                     rows += n[0];
                     present += n[1];
+                    p.advance(perPeriod);
                     period.clear();
                   }
                   current = feed;
@@ -709,9 +761,11 @@ public final class VdQueryService {
                 }
               }
               if (current != Long.MIN_VALUE) {
+                p.checkCancelled();
                 long[] n = writePeriod(w, current, req, info, period);
                 rows += n[0];
                 present += n[1];
+                p.advance(perPeriod);
               }
             }
           }

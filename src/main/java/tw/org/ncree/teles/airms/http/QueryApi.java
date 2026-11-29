@@ -1,14 +1,10 @@
 package tw.org.ncree.teles.airms.http;
 
 import io.vertx.core.Future;
-import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -19,6 +15,7 @@ import org.apache.logging.log4j.Logger;
 import tw.org.ncree.teles.airms.auth.AuthService;
 import tw.org.ncree.teles.airms.auth.Permission;
 import tw.org.ncree.teles.airms.feed.FeedKind;
+import tw.org.ncree.teles.airms.query.ExportJobs;
 import tw.org.ncree.teles.airms.query.RmsExportService;
 import tw.org.ncree.teles.airms.status.FeedHealthService;
 
@@ -27,9 +24,12 @@ import tw.org.ncree.teles.airms.status.FeedHealthService;
  * <ul>
  *   <li>GET /api/query/network：路網（套用路網匝道修改）與可選的格子</li>
  *   <li>GET /api/query/availability：可下載的資料期間、外接硬碟上的月份、系統停機期間</li>
- *   <li>POST /api/query/rms：{cells:[格子代碼], from:"2026-10-07T10:00", to:"…", interval:5} → CSV 檔</li>
+ *   <li>POST /api/query/rms：{cells:[格子代碼], from:"2026-10-07T10:00", to:"…", interval:5} → 202 {jobId}，
+ *       在背景產生 CSV 檔</li>
+ *   <li>GET /api/query/jobs/{id}（進度）、GET /api/query/jobs/{id}/file（取檔）、DELETE /api/query/jobs/{id}（取消），
+ *       見 ExportJobsApi</li>
  * </ul>
- * 每次下載寫入操作紀錄（DATA_DOWNLOAD）。
+ * 第一次取得檔案時寫入操作紀錄（DATA_DOWNLOAD）。
  */
 final class QueryApi {
   private static final Logger log = LogManager.getLogger(QueryApi.class);
@@ -53,6 +53,7 @@ final class QueryApi {
     router.get("/api/query/network").handler(this::network);
     router.get("/api/query/availability").handler(this::availability);
     router.post("/api/query/rms").handler(this::rms);
+    ExportJobsApi.mount(router, "/api/query/jobs", export.jobs(), auth);
   }
 
   /** 200 可用、401 需登入、403 沒有權限；頁面守門也用這個判斷（必須改密碼另外處理）。 */
@@ -124,29 +125,16 @@ final class QueryApi {
     } catch (RmsExportService.InvalidRequestException e) {
       throw new Http.BadRequest(e.getMessage());
     }
-    AuthService.Principal p = Http.principal(ctx);
-    String name = RmsExportService.fileName(req);
-    Http.respond(ctx, export.export(req), result -> {
-      if (ctx.response().closed()) {
-        deleteQuietly(result.file());
-        return;
-      }
-      auth.audit(p, "DATA_DOWNLOAD", "RMS", new JsonObject().put("from", b.getString("from")).put("to", b.getString("to"))
-          .put("interval", req.intervalMin()).put("cells", req.cells().size()).put("rows", result.rows())
-          .put("rowsWithData", result.rowsWithData()).put("missingMonths", new io.vertx.core.json.JsonArray(
-              new java.util.ArrayList<Object>(result.missingMonths()))), Http.ip(ctx))
-          .onFailure(e -> log.warn("記錄下載操作失敗：{}", e.getMessage()));
-      ctx.response()
-          .putHeader(HttpHeaders.CONTENT_TYPE, "text/csv; charset=utf-8")
-          .putHeader("Content-Disposition", "attachment; filename=\"" + name + "\"; filename*=UTF-8''"
-              + URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20"))
-          .putHeader("X-Airms-Rows", String.valueOf(result.rows()))
-          .putHeader("X-Airms-Rows-With-Data", String.valueOf(result.rowsWithData()))
-          .putHeader("X-Airms-Missing-Months", String.join(",", result.missingMonths()))
-          .putHeader("X-Airms-File-Name", name)
-          .sendFile(result.file().toString())
-          .onComplete(ar -> deleteQuietly(result.file()));
-    });
+    RmsExportService.Request r = req;
+    ExportJobs.Audit audit = new ExportJobs.Audit("DATA_DOWNLOAD", "RMS", out -> new JsonObject()
+        .put("from", b.getString("from")).put("to", b.getString("to")).put("interval", r.intervalMin())
+        .put("cells", r.cells().size()).put("rows", out.rows()).put("rowsWithData", out.rowsWithData())
+        .put("missingMonths", new JsonArray(new ArrayList<Object>(out.missingMonths()))));
+    try {
+      ExportJobsApi.accepted(ctx, export.startExport(ExportJobsApi.owner(ctx), r, audit));
+    } catch (ExportJobs.BusyException e) {
+      ExportJobsApi.busy(ctx, e);
+    }
   }
 
   private static LocalDateTime time(JsonObject b, String key, String label) {
@@ -159,11 +147,4 @@ final class QueryApi {
     }
   }
 
-  private static void deleteQuietly(java.nio.file.Path f) {
-    try {
-      Files.deleteIfExists(f);
-    } catch (java.io.IOException e) {
-      log.warn("刪除下載暫存檔失敗：{}", e.getMessage());
-    }
-  }
 }

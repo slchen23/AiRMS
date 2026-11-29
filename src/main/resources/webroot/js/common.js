@@ -94,12 +94,19 @@ export function setCsrfToken(token) {
   csrfToken = token;
 }
 
+/** 自己呼叫 fetch 時要帶的 CSRF 標頭（例如離開頁面時用 keepalive 送出的請求）。 */
+export function csrfHeaders() {
+  return csrfToken ? { 'X-CSRF-Token': csrfToken } : {};
+}
+
 /**
  * 呼叫後端 API。寫入請求自動帶 CSRF token。回應 204 時回傳 null；錯誤時丟 ApiError（訊息可直接顯示）。
+ * timeoutMs：超過這個時間沒有回應就放棄，當作連不上（status 0）。
  */
-export async function api(method, url, body) {
+export async function api(method, url, body, { timeoutMs } = {}) {
   const headers = { Accept: 'application/json' };
   const init = { method, headers, cache: 'no-store' };
+  if (timeoutMs) init.signal = AbortSignal.timeout(timeoutMs);
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -120,30 +127,6 @@ export async function api(method, url, body) {
   }
   if (!r.ok) throw new ApiError(r.status, (j && j.error) || `系統錯誤（${r.status}）`, j);
   return j;
-}
-
-/**
- * 下載檔案（POST JSON，回傳 { blob, headers }）。錯誤時同 api() 丟 ApiError（伺服器回 JSON 的 error 訊息）。
- */
-export async function apiDownload(url, body) {
-  const headers = { Accept: 'text/csv, application/json', 'Content-Type': 'application/json' };
-  if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-  let r;
-  try {
-    r = await fetch(url, { method: 'POST', headers, cache: 'no-store', body: JSON.stringify(body) });
-  } catch (e) {
-    throw new ApiError(0, '無法連線到伺服器');
-  }
-  if (!r.ok) {
-    let j = null;
-    try {
-      j = await r.json();
-    } catch (e) {
-      j = null;
-    }
-    throw new ApiError(r.status, (j && j.error) || `系統錯誤（${r.status}）`, j);
-  }
-  return { blob: await r.blob(), headers: r.headers };
 }
 
 /** 頁面上方顯示「連不到伺服器」（只顯示一次）。 */
