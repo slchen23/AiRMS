@@ -49,7 +49,8 @@ import tw.org.ncree.teles.airms.view.NetworkConfig;
  * 超過 5 分鐘都沒有資料就留空白。RMS 欄位照開放資料原始值。最後一欄是 AI 每 5 分鐘算出的儀控時制，
  * 時制檔接收（P6）完成前一律空白。
  * <p>
- * 列數超過 Excel 上限就不產生檔案。同一時間只產生一個檔案，其他排隊。
+ * 列數超過 Excel 上限就不產生檔案。在背景產生（{@link ExportJobs}：排隊、進度、取消、完成檔保留 10 分鐘），
+ * 同一時間只產生一個檔案，其他排隊。
  */
 public final class RmsExportService {
   private static final Logger log = LogManager.getLogger(RmsExportService.class);
@@ -101,7 +102,7 @@ public final class RmsExportService {
   }
 
   /**
-   * file：暫存檔（呼叫端送出後刪除）；rowsWithData：有 RMS 資料的列數；
+   * file：暫存檔（背景下載由 ExportJobs 到期後刪除，直接呼叫 export 時由呼叫端刪除）；rowsWithData：有 RMS 資料的列數；
    * missingMonths：所選期間內 SD 卡與外接硬碟都讀不到月檔的月份（yyyyMM），這些月份的列 RMS 欄位空白。
    */
   public record Result(Path file, long rows, long rowsWithData, List<String> missingMonths) { }
@@ -126,7 +127,7 @@ public final class RmsExportService {
 
   /**
    * @param network 目前的路網（套用「路網匝道」修改後），用來決定可選的格子與匝道名稱
-   * @param exportDir 產生中的暫存檔放這裡（資料目錄 cache/export），送出後刪除
+   * @param exportDir 下載的暫存檔放這裡（資料目錄 cache/export）；完成後保留 10 分鐘供重新下載
    * @param backup 備份（SD 卡上已刪除的月份從外接硬碟讀）；null 表示不使用
    * @param core core.db（程式啟停紀錄 service_run）；null 表示不提供停機期間
    */
@@ -215,7 +216,7 @@ public final class RmsExportService {
     return r;
   }
 
-  /** 產生 CSV 暫存檔（呼叫端送出後刪除）。 */
+  /** 直接產生 CSV 暫存檔，不經背景工作（測試用；頁面用 {@link #startExport}），呼叫端負責刪除。 */
   public Future<Result> export(Request req) {
     return worker.executeBlocking(() -> write(req, ExportProgress.NONE), true);
   }

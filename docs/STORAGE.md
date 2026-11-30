@@ -18,7 +18,7 @@
 ├─ .airms-volume                 標記檔（手動建立；沒有就拒絕啟動）
 ├─ .airms-lock                   同一資料目錄只能有一個 AiRMS
 ├─ cache/xml_raw/<來源>/yyyy/MM/dd/*.xml.gz
-├─ cache/export/                 資料下載（P5）產生中的暫存檔，送出後刪除
+├─ cache/export/                 資料下載（P5）的暫存檔，完成後保留 10 分鐘供重新下載
 └─ db/
    ├─ core.db
    ├─ vd/vd_yyyyMM.db

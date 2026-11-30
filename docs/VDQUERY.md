@@ -12,15 +12,16 @@
   所以業主的管理者帳號看不到選單、直接開網址得到 403。
 - 兩頁下載共用 `/api/vdquery/*`，有其中一個權限即可呼叫；地圖選取頁的「改用清單選取」連結只給有 `VD_QUERY` 的帳號。
 - 第一個管理者（設定碼建立）也沒有這個權限；需要時自己在使用者管理勾選。
-- 頁面與 `/api/vdquery/*` 都要登入、已變更初始密碼。每次下載寫一筆操作紀錄（`VD_QUERY`：種類、時間、數量、格式、列數）。
+- 頁面與 `/api/vdquery/*` 都要登入、已變更初始密碼。每次下載在第一次取得檔案時寫一筆操作紀錄（`VD_QUERY`：種類、時間、數量、格式、是否補缺漏、列數、有資料的列數）。
 - 分析模式（`docs/STORAGE.md`）也可以用：把外接硬碟的 VD／路段月檔複製到另一台電腦分析。
 
 ## 內容
 
 | 元件 | 說明 |
 |---|---|
-| `query/VdQueryService` | 選取清單、條件檢查、產生下載檔（自己的單一工作執行緒 `airms-vdexport`，不和業主的 RMS 下載搶） |
-| `http/VdQueryApi` | `GET /api/vdquery/catalog`、`POST /api/vdquery/vd`、`POST /api/vdquery/summary`、`POST /api/vdquery/section` |
+| `query/VdQueryService` | 選取清單、條件檢查、在背景產生下載檔（自己的單一工作執行緒 `airms-vdexport`，不和業主的 RMS 下載搶） |
+| `http/VdQueryApi` | `GET /api/vdquery/catalog`、`POST /api/vdquery/vd`、`POST /api/vdquery/summary`、`POST /api/vdquery/section`（送出下載，回 202 與工作編號）；`/api/vdquery/jobs/*`（進度、取檔、取消，見「量與效能」） |
+| `query/ExportJobs`、`http/ExportJobsApi`、`js/export-job.js` | 背景下載工作與進度區，與 RMS 下載共用（`docs/P5.md`） |
 | `webroot/vdquery.html`、`js/vdquery.js` | 清單選取頁（左側選單「VD／路段查詢」） |
 | `webroot/vdmap.html`、`js/vdmap.js` | 地圖選取頁（左側選單「VD／路段地圖選取」），見下節 |
 | `js/vdquery-download.js` | 兩頁共用：可下載的資料期間、時間、格式、補上缺漏期、預估列數、下載 |
@@ -135,8 +136,8 @@
 ## 變更紀錄
 
 - 2026-11-09：建立（使用者決定：另開頁面、不給業主；權限管理者也要另外勾選；補上缺漏期預設勾選；不提供整個月檔下載）。
-- 2026-11-10：地圖選取頁改用獨立權限「VD／路段地圖選取」（`VD_MAP`），使用者管理頁可分開勾選（使用者要求）。
 - 2026-11-09：新增地圖選取頁 vdmap.html（使用者決定：工具列切換移動／框選／框選取消；國4、國6 先用清單選；匝道 VD 一直顯示在線外側；
   不改清單選取頁，下載邏輯共用）。時間、格式、預估、下載移到共用的 `js/vdquery-download.js`，清單選取頁功能不變。
+- 2026-11-10：地圖選取頁改用獨立權限「VD／路段地圖選取」（`VD_MAP`），使用者管理頁可分開勾選（使用者要求）。
 - 2026-11-10：時間加「前 N／後 N」整段平移按鈕、日期顯示星期（`js/date-bar.js` 共用）。
 - 2026-11-29：下載改為背景產生（與 RMS 下載共用；畫面顯示排隊與進度、可以取消、完成檔保留 10 分鐘可重新下載），見「量與效能」。

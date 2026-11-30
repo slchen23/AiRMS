@@ -53,6 +53,8 @@ import tw.org.ncree.teles.airms.view.NetworkConfig;
  * 分析用格式是 .csv.gz（不受 Excel 列數限制，但單次有上限），Excel 用格式是 .csv（104 萬列內）。
  * <p>
  * 用自己的單一工作執行緒（與業主的 RMS 下載分開排隊），讀月檔用唯讀連線；SD 卡上已刪除的月份讀外接硬碟上的備份。
+ * 頁面用 startVd／startSummary／startSection 在背景產生（{@link ExportJobs}）；exportVd／exportSummary／exportSection
+ * 直接產生、不經背景工作（測試用），呼叫端負責刪除暫存檔。
  */
 public final class VdQueryService {
   private static final Logger log = LogManager.getLogger(VdQueryService.class);
@@ -99,7 +101,10 @@ public final class VdQueryService {
 
   public record SectionRequest(List<String> ids, Range range, Format format, boolean fill) { }
 
-  /** file：暫存檔（呼叫端送出後刪除）；present：有資料的列數；missingMonths：讀不到月檔的月份。 */
+  /**
+   * file：暫存檔（背景下載由 ExportJobs 到期後刪除，直接呼叫 exportXxx 時由呼叫端刪除）；present：有資料的列數；
+   * missingMonths：讀不到月檔的月份。
+   */
   public record Result(Path file, long rows, long present, String fileName, List<String> missingMonths) { }
 
   /** 從 VD 代碼拆出的道路、方向、里程、類型，例如 VD-N1-S-109.250-M-LOOP。拆不出來的欄位為空字串。 */
@@ -126,7 +131,7 @@ public final class VdQueryService {
   /**
    * @param backup 備份（SD 卡上已刪除的月份從外接硬碟讀）；null 表示不使用
    * @param live 即時資料（路段起訖名稱）；null 表示沒有名稱
-   * @param exportDir 產生中的暫存檔（資料目錄 cache/export），送出後刪除
+   * @param exportDir 下載的暫存檔（資料目錄 cache/export）；完成後保留 10 分鐘供重新下載
    */
   public VdQueryService(Vertx vertx, MonthlyStore vd, MonthlyStore section, BackupService backup, NetworkConfig network,
                         Supplier<Future<JsonObject>> live, Path exportDir, LongSupplier clock) {
