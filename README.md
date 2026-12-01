@@ -3,7 +3,7 @@
 國道匝道儀控（AiRMS）監控系統新版。取代舊的 starter（Vert.x 4 + MongoDB），改用 Vert.x 5 + SQLite，
 最終在 Raspberry Pi 5 上離線運作；過渡期先在 Windows 與舊系統並行（新系統 8081、舊系統 8082）。
 
-- 技術：Java 21、Vert.x 5.2.2、SQLite（sqlite-jdbc 3.53.4.0）、Gradle 8.14.5（與 StockVX 一致）
+- 技術：Java 21、Vert.x 5.2.2、SQLite（sqlite-jdbc 3.53.4.0）、Gradle 9.9.3（與 StockVX 一致）
 - 套件：`tw.org.ncree.teles.airms`
 - 進度：P1 資料抓取與保存（`docs/P1.md`）、P2 帳號系統與管理工具頁（`docs/P2.md`）、
   P3 路網設定檔與即時監視頁 view.html（`docs/P3.md`）、資料保存改為 SD 卡＋月檔＋外接硬碟備份（`docs/STORAGE.md`）、
