@@ -3,6 +3,7 @@
 // 送出前跳出確認視窗（同舊系統的「確定送出?」），每次送出都由伺服器記錄。
 import { api, ApiError, confirmDialog, fmtTime, h, handleAuthError, requireLogin, toast, withBusy } from './common.js';
 import { createLiveMap } from './live-map.js';
+import { expiredDuringWatch, takeResume } from './watch-resume.js';
 
 const MAP_MIN = 10;
 const MAP_MAX = 600;
@@ -60,8 +61,12 @@ function addSummary(text) {
   $id('summary').replaceChildren(...summary.map((t) => h('li', { title: t }, t)));
 }
 
-/** 401／必須改密碼時轉頁；回傳 true 表示已處理。 */
+/**
+ * 401／必須改密碼時轉頁；回傳 true 表示已處理。
+ * 監控中登入失效：轉到登入頁並註明資料已停止更新，登入後回到這裡自動恢復監控（沿用原本的兩個間隔）。
+ */
 function authRedirect(e) {
+  if (mapTimer && expiredDuringWatch(e, { map: mapInterval(), poll: pollInterval() })) return true;
   return handleAuthError(e);
 }
 
@@ -247,9 +252,18 @@ function stop() {
 
 watchBtn.addEventListener('click', () => (mapTimer ? stop() : start()));
 
-$id('fullscreen-btn').addEventListener('click', () => {
+const fullscreenBtn = $id('fullscreen-btn');
+fullscreenBtn.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen().catch(() => {});
+});
+// 全螢幕時改顯示縮小圖示（按 Esc 離開也會觸發）
+document.addEventListener('fullscreenchange', () => {
+  const full = !!document.fullscreenElement;
+  fullscreenBtn.title = full ? '離開全螢幕' : '全螢幕';
+  const icon = fullscreenBtn.querySelector('i');
+  icon.classList.toggle('bi-arrows-fullscreen', !full);
+  icon.classList.toggle('bi-arrows-angle-contract', full);
 });
 
 $id('logout-btn').addEventListener('click', async () => {
@@ -305,11 +319,19 @@ $id('log-btn').addEventListener('click', () => {
   showInputs();
   const user = await requireLogin();      // 同時取得送出設定需要的 CSRF token
   if (!user) return;
+  const resume = takeResume();
   $id('view-user').textContent = user.displayName;
-  readDevice();
+  if (resume) {
+    // 登入失效前正在監控：恢復原本的間隔，路網載入後直接開始監控
+    if (resume.map) mapInput.value = String(resume.map);
+    if (resume.poll) pollInput.value = String(resume.poll);
+  } else {
+    readDevice();
+  }
   try {
     map = await createLiveMap($id('network'));
-    await refreshMap();
+    if (resume) start();
+    else await refreshMap();
   } catch (e) {
     if (authRedirect(e)) return;
     setStatus(`無法載入路網設定：${e.message}`, true);

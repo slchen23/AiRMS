@@ -113,10 +113,18 @@ function renderPermissionBoxes(selected, admin) {
   }
 }
 
+/** 看板帳號權限固定（只能看即時監視），不顯示權限勾選。 */
+function showKioskHint() {
+  const kiosk = $('#u-role').value === 'KIOSK';
+  $('#u-perms').classList.toggle('d-none', kiosk);
+  $('#u-kiosk-hint').classList.toggle('d-none', !kiosk);
+}
+
 $('#u-role').addEventListener('change', () => {
   const admin = $('#u-role').value === 'ADMIN';
   const selected = [...$('#u-perms').querySelectorAll('input:checked')].map((i) => i.value);
   renderPermissionBoxes(selected, admin);
+  showKioskHint();
 });
 
 function openEditor(user) {
@@ -132,6 +140,7 @@ function openEditor(user) {
   $('#u-enabled').checked = user ? user.enabled : true;
   $('#u-expires').value = user && user.expiresAt ? isoDate(user.expiresAt - 1) : '';
   renderPermissionBoxes(user ? user.permissions : [], $('#u-role').value === 'ADMIN');
+  showKioskHint();
   userModal.show();
 }
 
@@ -156,7 +165,9 @@ $('#user-form').addEventListener('submit', async (ev) => {
     enabled: $('#u-enabled').checked,
     expiresAt: expiresDay === null ? null : expiresDay + DAY_MS,
     // 管理者只送不是自動擁有的權限（例如 VD／路段查詢）
-    permissions: [...$('#u-perms').querySelectorAll('input:checked:not(:disabled)')].map((i) => i.value),
+    // 看板帳號權限固定，不送勾選
+    permissions: role === 'KIOSK' ? []
+      : [...$('#u-perms').querySelectorAll('input:checked:not(:disabled)')].map((i) => i.value),
   };
   if (!editing) {
     body.username = $('#u-username').value.trim();
@@ -169,7 +180,8 @@ $('#user-form').addEventListener('submit', async (ev) => {
         toast(`已更新 ${editing.username}`);
       } else {
         await api('POST', '/api/admin/users', body);
-        toast(`已新增 ${body.username}，請把臨時密碼交給對方，首次登入時必須變更`);
+        toast(role === 'KIOSK' ? `已新增看板帳號 ${body.username}`
+          : `已新增 ${body.username}，請把臨時密碼交給對方，首次登入時必須變更`);
       }
       userModal.hide();
       await reload();

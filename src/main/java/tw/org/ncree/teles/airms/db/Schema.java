@@ -50,7 +50,7 @@ public final class Schema {
 
   public static void migrateCore(Connection c) throws Exception {
     migrate(c, CORE_APP_ID, "core.db", List.of(Schema::createCoreV1, Schema::coreV2AirmsControl,
-        Schema::coreV3ControlBeforeTime));
+        Schema::coreV3ControlBeforeTime, Schema::coreV4KioskRole));
   }
 
   public static void migrateVd(Connection c) throws Exception {
@@ -241,6 +241,47 @@ public final class Schema {
    */
   private static void coreV3ControlBeforeTime(Statement st) throws SQLException {
     st.execute("ALTER TABLE airms_control_log ADD COLUMN before_at_ms INTEGER");
+  }
+
+  /**
+   * 帳號角色加上 KIOSK（看板）。SQLite 不能改 CHECK，只能重建 account 表。
+   * account_permission 參照 account 且 ON DELETE CASCADE：先把權限搬到暫存表、刪掉 account_permission，
+   * 才刪舊 account（否則刪表會連帶刪掉權限），最後依原定義重建 account_permission 並搬回。
+   */
+  private static void coreV4KioskRole(Statement st) throws SQLException {
+    String cols = "account_id, username, display_name, password_hash, role, enabled, expires_at_ms, must_change_password, "
+        + "failed_count, locked_until_ms, last_login_at_ms, password_changed_at_ms, created_at_ms, updated_at_ms";
+    st.execute("""
+        CREATE TABLE account_v4 (
+          account_id             INTEGER PRIMARY KEY,
+          username               TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+          display_name           TEXT    NOT NULL,
+          password_hash          TEXT    NOT NULL,
+          role                   TEXT    NOT NULL CHECK (role IN ('ADMIN','USER','KIOSK')),
+          enabled                INTEGER NOT NULL CHECK (enabled IN (0,1)),
+          expires_at_ms          INTEGER,
+          must_change_password   INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0,1)),
+          failed_count           INTEGER NOT NULL DEFAULT 0,
+          locked_until_ms        INTEGER,
+          last_login_at_ms       INTEGER,
+          password_changed_at_ms INTEGER NOT NULL,
+          created_at_ms          INTEGER NOT NULL,
+          updated_at_ms          INTEGER NOT NULL
+        )""");
+    st.execute("INSERT INTO account_v4(" + cols + ") SELECT " + cols + " FROM account");
+    st.execute("CREATE TABLE account_permission_v4_tmp AS SELECT account_id, permission FROM account_permission");
+    st.execute("DROP TABLE account_permission");
+    st.execute("DROP TABLE account");
+    st.execute("ALTER TABLE account_v4 RENAME TO account");
+    st.execute("""
+        CREATE TABLE account_permission (
+          account_id INTEGER NOT NULL REFERENCES account(account_id) ON DELETE CASCADE,
+          permission TEXT    NOT NULL,
+          PRIMARY KEY (account_id, permission)
+        ) WITHOUT ROWID""");
+    st.execute("INSERT INTO account_permission(account_id, permission) "
+        + "SELECT account_id, permission FROM account_permission_v4_tmp");
+    st.execute("DROP TABLE account_permission_v4_tmp");
   }
 
   // ---------------------------------------------------------------- 月檔

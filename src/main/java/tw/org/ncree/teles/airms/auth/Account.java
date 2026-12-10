@@ -19,9 +19,15 @@ public record Account(
     Long lastLoginAtMs,
     Set<Permission> permissions) {
 
-  public enum Role { ADMIN, USER }
+  /** 管理者、一般使用者、看板（只能看即時監視，放在牆面或值班電腦長時間監看）。 */
+  public enum Role { ADMIN, USER, KIOSK }
 
   public Account {
+    // 看板帳號權限固定為「監視」，也不要求改密碼（不能自己改，由管理者重設）
+    if (role == Role.KIOSK) {
+      permissions = Set.of(Permission.VIEW);
+      mustChangePassword = false;
+    }
     permissions = permissions.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(permissions));
   }
 
@@ -29,7 +35,11 @@ public record Account(
     return role == Role.ADMIN;
   }
 
-  /** 管理者擁有 adminImplicit 的功能權限；其他（內部工具）要另外勾選。 */
+  public boolean isKiosk() {
+    return role == Role.KIOSK;
+  }
+
+  /** 管理者擁有 adminImplicit 的功能權限；其他（內部工具）要另外勾選。看板帳號只有「監視」。 */
   public boolean can(Permission p) {
     return (isAdmin() && p.adminImplicit()) || permissions.contains(p);
   }

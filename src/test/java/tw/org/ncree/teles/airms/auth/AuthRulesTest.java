@@ -53,14 +53,14 @@ class AuthRulesTest {
   void sessionIdleAndAbsoluteTimeout() {
     AtomicLong now = new AtomicLong(1_000_000);
     SessionRegistry r = new SessionRegistry(now::get);
-    long idle = 30 * 60_000L;
+    SessionRegistry.Limits idle = limits(30 * 60_000L);
     SessionRegistry.Created a = r.create(1, "10.0.0.1", "ua");
     assertNotNull(r.touch(a.token(), idle));
     assertNull(r.touch("not-a-token", idle));
     assertNull(r.touch(null, idle));
-    // 持續操作（每 20 分鐘一次）可一直延長，但登入滿 12 小時就失效
+    // 持續操作（每 20 分鐘一次）可一直延長，但登入超過最長有效時間（這裡 12 小時）就失效
     long step = 20 * 60_000L;
-    while (now.get() + step - 1_000_000 <= SessionRegistry.ABSOLUTE_MAX_MS) {
+    while (now.get() + step - 1_000_000 <= idle.absoluteMs()) {
       now.addAndGet(step);
       assertNotNull(r.touch(a.token(), idle));
     }
@@ -68,7 +68,7 @@ class AuthRulesTest {
     assertNull(r.touch(a.token(), idle));
     // 閒置超過就失效
     SessionRegistry.Created b = r.create(1, "10.0.0.1", "ua");
-    now.addAndGet(idle + 1);
+    now.addAndGet(idle.idleMs() + 1);
     assertNull(r.touch(b.token(), idle));
   }
 
@@ -76,7 +76,7 @@ class AuthRulesTest {
   void sessionRevocation() {
     AtomicLong now = new AtomicLong(0);
     SessionRegistry r = new SessionRegistry(now::get);
-    long idle = 60_000L;
+    SessionRegistry.Limits idle = limits(60_000L);
     SessionRegistry.Created a1 = r.create(1, null, null);
     SessionRegistry.Created a2 = r.create(1, null, null);
     SessionRegistry.Created b = r.create(2, null, null);
@@ -166,7 +166,7 @@ class AuthRulesTest {
   void normalAccountGetsOnlyOneSession() {
     AtomicLong now = new AtomicLong(1_000_000);
     SessionRegistry r = new SessionRegistry(now::get);
-    long idle = 30 * 60_000L;
+    SessionRegistry.Limits idle = limits(30 * 60_000L);
     SessionRegistry.Exclusive first = r.createExclusive(7, "10.0.0.1", "a", idle, null);
     assertNotNull(first.created());
     SessionRegistry.Exclusive second = r.createExclusive(7, "10.0.0.2", "b", idle, null);
@@ -177,7 +177,72 @@ class AuthRulesTest {
     // 原本的登入閒置逾時後，別處可以登入
     SessionRegistry r2 = new SessionRegistry(now::get);
     r2.createExclusive(8, "10.0.0.1", "a", idle, null);
-    now.addAndGet(idle + 1);
+    now.addAndGet(idle.idleMs() + 1);
     assertNotNull(r2.createExclusive(8, "10.0.0.2", "b", idle, null).created());
+  }
+
+  private static final long HOUR = 3_600_000L;
+
+  /** 閒置 idleMs、最長有效 12 小時。 */
+  private static SessionRegistry.Limits limits(long idleMs) {
+    return new SessionRegistry.Limits(idleMs, 12 * HOUR);
+  }
+
+  @Test
+  void absoluteLimitFollowsCurrentSetting() {
+    AtomicLong now = new AtomicLong(1_000_000);
+    SessionRegistry r = new SessionRegistry(now::get);
+    long idle = 30 * 60_000L;
+    SessionRegistry.Created a = r.create(1, "10.0.0.1", "ua");
+    // 每 20 分鐘操作一次，到第 3 小時
+    for (int i = 0; i < 9; i++) {
+      now.addAndGet(20 * 60_000L);
+      assertNotNull(r.touch(a.token(), new SessionRegistry.Limits(idle, 12 * HOUR)));
+    }
+    // 管理者把最長有效改成 2 小時：已登入超過 2 小時的立即失效
+    assertNull(r.touch(a.token(), new SessionRegistry.Limits(idle, 2 * HOUR)));
+    // 改成 24 小時：超過 12 小時仍有效
+    SessionRegistry.Created b = r.create(1, "10.0.0.1", "ua");
+    SessionRegistry.Limits day = new SessionRegistry.Limits(idle, 24 * HOUR);
+    for (int i = 0; i < 45; i++) {          // 15 小時
+      now.addAndGet(20 * 60_000L);
+      assertNotNull(r.touch(b.token(), day));
+    }
+  }
+
+  @Test
+  void kioskSessionHasNoAbsoluteLimitButStillIdlesOut() {
+    AtomicLong now = new AtomicLong(1_000_000);
+    SessionRegistry r = new SessionRegistry(now::get);
+    SessionRegistry.Limits lim = new SessionRegistry.Limits(30 * 60_000L, 12 * HOUR);
+    SessionRegistry.Created k = r.createReplacing(9, "10.0.0.9", "wall").created();
+    // 監控中每 25 秒更新一次，連續 3 天都有效
+    for (long t = 0; t < 72 * HOUR; t += 25_000L) {
+      now.addAndGet(25_000L);
+      assertNotNull(r.touch(k.token(), lim));
+    }
+    // 關掉瀏覽器後閒置逾時就失效
+    now.addAndGet(lim.idleMs() + 1);
+    assertNull(r.touch(k.token(), lim));
+    r.purgeExpired(lim);
+    assertEquals(0, r.toJson(java.util.Map.of()).size());
+  }
+
+  @Test
+  void kioskLoginReplacesEarlierSession() {
+    AtomicLong now = new AtomicLong(1_000_000);
+    SessionRegistry r = new SessionRegistry(now::get);
+    SessionRegistry.Limits lim = limits(30 * 60_000L);
+    SessionRegistry.Replaced first = r.createReplacing(9, "10.0.0.1", "a");
+    assertEquals(0, first.removed());
+    SessionRegistry.Created other = r.create(10, "10.0.0.5", "x");
+    // 重開機後（原本的登入還沒閒置逾時）從同一台或別台登入：新的成功，舊的立即失效，只剩一個
+    SessionRegistry.Replaced second = r.createReplacing(9, "10.0.0.2", "b");
+    assertEquals(1, second.removed());
+    assertNull(r.touch(first.created().token(), lim));
+    assertNotNull(r.touch(second.created().token(), lim));
+    // 別的帳號不受影響
+    assertNotNull(r.touch(other.token(), lim));
+    assertEquals(2, r.toJson(java.util.Map.of()).size());
   }
 }

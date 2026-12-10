@@ -98,6 +98,11 @@ class SettingsServiceTest {
       assertEquals(60, s.feedIntervalSeconds(FeedKind.VD));
       assertTrue(s.feedEnabled(FeedKind.RMS));
       assertEquals(30, s.intValue("auth.sessionIdleMinutes"));
+      assertEquals(12, s.intValue("auth.sessionMaxHours"));
+      // 閒置下限 15 分鐘（大於即時監視最長的更新間隔 10 分鐘）；最長有效 1～168 小時
+      assertTrue(invalid(s.update("auth.sessionIdleMinutes", 10, "admin", 1)).contains("15～720"));
+      assertTrue(invalid(s.update("auth.sessionMaxHours", 0, "admin", 1)).contains("1～168"));
+      assertTrue(invalid(s.update("auth.sessionMaxHours", 169, "admin", 1)).contains("1～168"));
 
       assertTrue(invalid(s.update("feeds.vd.intervalSeconds", 5, "admin", 1)).contains("10～3600"));
       assertTrue(invalid(s.update("feeds.vd.intervalSeconds", 30.5, "admin", 1)).contains("整數"));

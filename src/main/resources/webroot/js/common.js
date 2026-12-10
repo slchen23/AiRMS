@@ -284,7 +284,7 @@ export function confirmDialog(title, message, okText = '確定', okKind = 'dange
 
 export const PASSWORD_HINT = '至少 10 個字元，需同時包含字母與數字，且不可包含帳號名稱。';
 
-export const ROLE_LABEL = { ADMIN: '管理者', USER: '一般使用者' };
+export const ROLE_LABEL = { ADMIN: '管理者', USER: '一般使用者', KIOSK: '看板' };
 
 /** DataTables 共用中文介面文字。 */
 export const DT_LANGUAGE = {

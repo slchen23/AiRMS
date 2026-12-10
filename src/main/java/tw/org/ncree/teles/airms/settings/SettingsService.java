@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import tw.org.ncree.teles.airms.config.AppConfig;
 import tw.org.ncree.teles.airms.db.Db;
 import tw.org.ncree.teles.airms.db.Series;
@@ -28,6 +30,7 @@ import tw.org.ncree.teles.airms.view.TrafficRules;
  * port、憑證、資料目錄、備份開關與備份位置等部署設定不在這裡，只能改 config.json。
  */
 public final class SettingsService {
+  private static final Logger log = LogManager.getLogger(SettingsService.class);
 
   /** SPEED_STEPS：路段速度分級的 4 個門檻，存成「20, 40, 60, 80」這樣的文字。 */
   public enum Type { BOOL, INT, URL, VD_ID, SPEED_STEPS, HOST }
@@ -110,8 +113,12 @@ public final class SettingsService {
         "低於這個百分比時，連尚未備份的舊資料也由舊到新刪除；已沒有可刪的資料時暫停儲存歷史資料與原始 XML"
             + "（路段、RMS 即時畫面與 AiRMS 控制照常，屏柵線暫停更新），空間恢復後自動繼續。"
             + "目的是讓硬碟滿了程式也不會停止。必須小於提前清除門檻"));
-    add(new Def("auth.sessionIdleMinutes", "登入安全", "閒置自動登出（分鐘）", Type.INT, 5, 720, 30,
-        "超過這段時間沒有操作就需要重新登入"));
+    add(new Def("auth.sessionIdleMinutes", "登入安全", "閒置自動登出（分鐘）", Type.INT, 15, 720, 30,
+        "超過這段時間沒有操作就需要重新登入。即時監視與 AiRMS 控制頁「開始監控」後的定時更新也算操作，"
+            + "所以放著監看不會因閒置而登出（最短 15 分鐘，大於即時監視最長的更新間隔 10 分鐘）"));
+    add(new Def("auth.sessionMaxHours", "登入安全", "登入最長有效（小時）", Type.INT, 1, 168, 12,
+        "從登入起算，超過這段時間就需要重新登入，不論有沒有在操作；改了立即套用到已登入的人。"
+            + "看板帳號不受這個限制，只看閒置"));
     add(new Def("auth.maxFailedLogins", "登入安全", "密碼錯誤幾次後冷卻", Type.INT, 3, 20, 5,
         "同一帳號在「錯誤次數計算期間」內密碼錯誤達到這個次數，就暫停該帳號登入一段時間（冷卻）；不依來源 IP 鎖定"));
     add(new Def("auth.failureWindowSeconds", "登入安全", "錯誤次數計算期間（秒）", Type.INT, 30, 3600, 300,
@@ -170,8 +177,10 @@ public final class SettingsService {
           try {
             Object v = new JsonObject(rs.getString(2)).getValue("v");
             overrides.put(d.key(), validate(d, v));
-          } catch (InvalidSettingException | RuntimeException ignored) {
-            // 保留預設值
+          } catch (InvalidSettingException | RuntimeException e) {
+            // 保留預設值（例如改版後範圍變了，舊的儲存值超出新範圍）
+            log.warn("系統設定「{}」的儲存值 {} 不能用（{}），改用預設值 {}", d.label(), rs.getString(2), e.getMessage(),
+                d.defaultValue());
           }
         }
       }

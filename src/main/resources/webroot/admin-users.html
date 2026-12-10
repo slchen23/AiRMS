@@ -63,7 +63,9 @@
                   <select class="form-select" id="u-role">
                     <option value="USER">一般使用者</option>
                     <option value="ADMIN">管理者（擁有一般功能權限；內部工具要另外勾選）</option>
+                    <option value="KIOSK">看板（牆面或值班電腦長時間監看用）</option>
                   </select>
+                  <div class="form-text d-none" id="u-kiosk-hint">看板帳號只能看即時監視，登入後自動開始監控；不受「登入最長有效」限制（仍會閒置登出）。同時只能登入一處，後登入的優先。不能自己改密碼，首次登入也不必改。</div>
                 </div>
                 <fieldset class="mb-3" id="u-perms">
                   <legend class="form-label fs-6">功能權限</legend>

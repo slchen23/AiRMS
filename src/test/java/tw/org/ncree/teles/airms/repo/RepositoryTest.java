@@ -144,7 +144,7 @@ class RepositoryTest {
     try (Connection c = open("core.db")) {
       Schema.migrateCore(c);
       Schema.migrateCore(c);
-      assertEquals(3, count(c, "PRAGMA user_version"));
+      assertEquals(4, count(c, "PRAGMA user_version"));
       assertEquals(1, count(c, "SELECT COUNT(*) FROM pragma_table_info('airms_control_log') WHERE name='before_at_ms'"));
       assertEquals(Schema.CORE_APP_ID, count(c, "PRAGMA application_id"));
       assertEquals(10, count(c, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN "

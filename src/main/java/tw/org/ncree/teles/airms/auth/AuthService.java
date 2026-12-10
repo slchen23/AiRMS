@@ -85,6 +85,11 @@ public final class AuthService {
     return settings.intValue("auth.sessionIdleMinutes") * 60_000L;
   }
 
+  /** 登入期限：閒置與最長有效時間都由系統設定決定，每次檢查時讀取，改了設定立即套用到已登入的人。 */
+  private SessionRegistry.Limits limits() {
+    return new SessionRegistry.Limits(idleMs(), settings.intValue("auth.sessionMaxHours") * 3_600_000L);
+  }
+
   private int maxFailures() {
     return settings.intValue("auth.maxFailedLogins");
   }
@@ -99,7 +104,7 @@ public final class AuthService {
 
   /** 定期維護：清掉逾時 Session 與已過計算期間的密碼錯誤紀錄。 */
   public void housekeeping() {
-    sessions.purgeExpired(idleMs());
+    sessions.purgeExpired(limits());
     protection.purge(clock.getAsLong(), failureWindowMs());
   }
 
@@ -149,7 +154,8 @@ public final class AuthService {
   /**
    * 登入。currentToken 是這個瀏覽器原本的登入 Cookie（可為 null）：重新登入時不算「已在別處登入」，成功後舊的那個會登出。
    * 規則（比照 EMS）：帳號名稱先檢查格式；同一帳號在計算期間內密碼錯誤達次數就冷卻，冷卻期間的嘗試不計次、不延長；
-   * 不依來源 IP 鎖定。一般帳號同一時間只能登入一處，已在別處登入時拒絕新的登入；管理者不限。
+   * 不依來源 IP 鎖定。一般帳號同一時間只能登入一處，已在別處登入時拒絕新的登入；管理者不限；
+   * 看板帳號也只能登入一處，但後登入的優先（舊的登入立即失效）。
    */
   public Future<LoginOk> login(String username, String password, String ip, String userAgent, String currentToken) {
     long now = clock.getAsLong();
@@ -189,8 +195,8 @@ public final class AuthService {
         // 密碼正確才告知帳號狀態，不會洩漏給不知道密碼的人。
         if (!a.enabled()) return rejectWith(logName, a.id(), "DISABLED", ip, userAgent, 401, "此帳號已停用，請聯絡管理者");
         if (a.expired(now)) return rejectWith(logName, a.id(), "EXPIRED", ip, userAgent, 401, "此帳號已過期，請聯絡管理者");
-        if (!a.isAdmin()) {
-          SessionRegistry.Session other = sessions.otherActive(a.id(), currentToken, idleMs());
+        if (a.role() == Account.Role.USER) {
+          SessionRegistry.Session other = sessions.otherActive(a.id(), currentToken, limits());
           if (other != null) return rejectWith(logName, a.id(), "ALREADY_LOGGED_IN", ip, userAgent, 409, alreadyText(other));
         }
         return db.tx(c -> {
@@ -204,8 +210,12 @@ public final class AuthService {
           SessionRegistry.Created created;
           if (fresh.isAdmin()) {
             created = sessions.create(fresh.id(), ip, userAgent);
+          } else if (fresh.isKiosk()) {
+            SessionRegistry.Replaced r = sessions.createReplacing(fresh.id(), ip, userAgent);
+            if (r.removed() > 0) log.info("看板帳號 {} 重新登入，原本的 {} 個登入已失效", fresh.username(), r.removed());
+            created = r.created();
           } else {
-            SessionRegistry.Exclusive x = sessions.createExclusive(fresh.id(), ip, userAgent, idleMs(), currentToken);
+            SessionRegistry.Exclusive x = sessions.createExclusive(fresh.id(), ip, userAgent, limits(), currentToken);
             if (x.conflict() != null) {   // 兩個地方幾乎同時登入：後到的拒絕
               return rejectWith(logName, fresh.id(), "ALREADY_LOGGED_IN", ip, userAgent, 409, alreadyText(x.conflict()));
             }
@@ -256,7 +266,7 @@ public final class AuthService {
 
   /** 由 Cookie token 找出登入身分；帳號已停用或過期時一併登出。 */
   public Principal authenticate(String token) {
-    SessionRegistry.Session s = sessions.touch(token, idleMs());
+    SessionRegistry.Session s = sessions.touch(token, limits());
     if (s == null) return null;
     Account a = accounts.get(s.accountId());
     if (a == null || !a.active(clock.getAsLong())) {
@@ -271,6 +281,7 @@ public final class AuthService {
   }
 
   public Future<Void> changeOwnPassword(Principal p, String current, String next, String ip) {
+    if (p.account().isKiosk()) return fail(403, "看板帳號不能自己變更密碼，請聯絡管理者");
     String err = AccountRules.checkPassword(next, p.account().username());
     if (err != null) return fail(400, err);
     if (Objects.equals(current, next)) return fail(400, "新密碼不可與目前密碼相同");
@@ -308,7 +319,10 @@ public final class AuthService {
     long now = clock.getAsLong();
     return hash(tempPassword).compose(h -> db.tx(c -> {
       if (AccountRepository.usernameTaken(c, username)) throw new AuthException(409, "帳號名稱已被使用");
-      long id = AccountRepository.insert(c, username, displayName.trim(), h, role, enabled, expiresAtMs, true, perms, now);
+      // 看板帳號權限固定、不能自己改密碼，所以不要求首次登入改密碼
+      boolean kiosk = role == Account.Role.KIOSK;
+      long id = AccountRepository.insert(c, username, displayName.trim(), h, role, enabled, expiresAtMs, !kiosk,
+          kiosk ? Set.of() : perms, now);
       Account a = AccountRepository.load(c, id);
       AuthLogRepository.audit(c, now, actor.account().username(), "USER_CREATE", username, a.toJson(), ip);
       return a;
@@ -333,14 +347,16 @@ public final class AuthService {
       return fail(400, "至少要保留一個可用的管理者帳號");
     }
     return db.tx(c -> {
-      AccountRepository.update(c, id, displayName.trim(), role, enabled, expiresAtMs, perms, now);
+      AccountRepository.update(c, id, displayName.trim(), role, enabled, expiresAtMs,
+          role == Account.Role.KIOSK ? Set.of() : perms, now);
       Account after = AccountRepository.load(c, id);
       AuthLogRepository.audit(c, now, actor.account().username(), "USER_UPDATE", after.username(),
           new JsonObject().put("before", before.toJson()).put("after", after.toJson()), ip);
       return after;
     }).map(after -> {
       accounts.put(after.id(), after);
-      if (!after.active(now)) sessions.removeAccount(after.id(), null);
+      // 停用、過期或改了角色都登出：登入期限規則依角色而定，登入時就決定了
+      if (!after.active(now) || after.role() != before.role()) sessions.removeAccount(after.id(), null);
       return after;
     });
   }
@@ -353,7 +369,7 @@ public final class AuthService {
     if (err != null) return fail(400, err);
     return hash(tempPassword).compose(h -> db.tx(c -> {
       long now = clock.getAsLong();
-      AccountRepository.setPassword(c, id, h, true, now);
+      AccountRepository.setPassword(c, id, h, !target.isKiosk(), now);
       AuthLogRepository.audit(c, now, actor.account().username(), "PASSWORD_RESET", target.username(), null, ip);
       return AccountRepository.load(c, id);
     })).map(a -> {
@@ -379,7 +395,7 @@ public final class AuthService {
   }
 
   public JsonArray activeSessions() {
-    sessions.purgeExpired(idleMs());
+    sessions.purgeExpired(limits());
     return sessions.toJson(accounts);
   }
 

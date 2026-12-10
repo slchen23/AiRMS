@@ -91,6 +91,10 @@ public final class WebServer {
       if (!app.auth().setupNeeded()) return redirect(ctx, "/login.html");
       return true;
     }
+    // 看板帳號只能看即時監視：其他頁面（首頁、我的帳號等）一律帶到即時監視；登入頁照常可開，用來換帳號
+    if (p != null && p.account().isKiosk() && !path.equals("/view.html") && !path.equals("/login.html")) {
+      return redirect(ctx, "/view.html");
+    }
     if (path.equals("/") || path.equals("/index.html")) {
       // 首頁顯示資料來源狀態；「首頁與即時監視需要登入」開啟時要先登入（任何帳號都可看）
       if (p == null && ViewApi.loginRequired(app.settings())) return redirect(ctx, "/login.html?next=%2Findex.html");

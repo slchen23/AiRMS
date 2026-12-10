@@ -253,6 +253,76 @@ class AuthServiceTest {
   }
 
   @Test
+  void kioskAccountViewOnlyNoAbsoluteLimitLastLoginWins() throws Exception {
+    try (Env env = new Env()) {
+      AuthService.Principal admin = env.admin();
+      // 管理者勾了其他權限也沒用：看板帳號固定只有「監視」，也不要求首次登入改密碼
+      Account k = await(env.auth.createAccount(admin, "wall1", "牆面看板", Account.Role.KIOSK, true, null,
+          Set.of(Permission.AIRMS_CONTROL, Permission.DATA_DOWNLOAD), "Temp-pass-001", IP));
+      assertEquals(Set.of(Permission.VIEW), k.permissions());
+      assertFalse(k.mustChangePassword());
+      assertFalse(k.can(Permission.AIRMS_CONTROL));
+      assertTrue(k.can(Permission.VIEW));
+
+      // 後登入的優先：第二台登入成功，第一台立即失效
+      AuthService.LoginOk pc1 = await(env.auth.login("wall1", "Temp-pass-001", "10.0.0.1", "pc1"));
+      AuthService.LoginOk pc2 = await(env.auth.login("wall1", "Temp-pass-001", "10.0.0.2", "pc2"));
+      assertNull(env.auth.authenticate(pc1.token()));
+      assertNotNull(env.auth.authenticate(pc2.token()));
+
+      // 監控中每 10 分鐘一次請求：一般帳號 12 小時後失效，看板帳號 3 天後仍有效
+      await(env.auth.createAccount(admin, "op1", "操作員", Account.Role.USER, true, null, Set.of(), "Temp-pass-001", IP));
+      String op = await(env.auth.login("op1", "Temp-pass-001", "10.0.0.3", "pc3")).token();
+      boolean opExpired = false;
+      for (int i = 0; i < 6 * 72; i++) {
+        env.now.addAndGet(10 * 60_000L);
+        assertNotNull(env.auth.authenticate(pc2.token()));
+        if (!opExpired && env.auth.authenticate(op) == null) {
+          opExpired = true;
+          assertTrue(i >= 6 * 12 - 1, "一般帳號在 12 小時前就失效：" + i);
+        }
+      }
+      assertTrue(opExpired);
+      // 閒置逾時仍適用
+      env.now.addAndGet(31 * 60_000L);
+      assertNull(env.auth.authenticate(pc2.token()));
+
+      // 不能自己改密碼；管理者重設後也不要求改密碼
+      AuthService.LoginOk pc4 = await(env.auth.login("wall1", "Temp-pass-001", "10.0.0.4", "pc4"));
+      assertEquals(403, status(env.auth.changeOwnPassword(pc4.principal(), "Temp-pass-001", "Brand-new-pw-1", IP)));
+      AuthService.Principal admin2 = await(env.auth.login("admin", ADMIN_PW, IP, "t")).principal();
+      await(env.auth.resetPassword(admin2, k.id(), "Reset-pass-002", IP));
+      AuthService.LoginOk pc5 = await(env.auth.login("wall1", "Reset-pass-002", "10.0.0.5", "pc5"));
+      assertFalse(pc5.principal().account().mustChangePassword());
+
+      // 改了角色就登出（登入期限規則依角色在登入時決定）
+      await(env.auth.updateAccount(admin2, k.id(), "牆面看板", Account.Role.USER, true, null, Set.of(Permission.VIEW), IP));
+      assertNull(env.auth.authenticate(pc5.token()));
+    }
+  }
+
+  @Test
+  void sessionMaxHoursSettingAppliesToLoggedInUsers() throws Exception {
+    try (Env env = new Env()) {
+      AuthService.Principal admin = env.admin();
+      await(env.auth.createAccount(admin, "op1", "操作員", Account.Role.USER, true, null, Set.of(), "Temp-pass-001", IP));
+      String op = await(env.auth.login("op1", "Temp-pass-001", IP, "t")).token();
+      for (int i = 0; i < 9; i++) {                 // 3 小時，持續操作
+        env.now.addAndGet(20 * 60_000L);
+        assertNotNull(env.auth.authenticate(op));
+      }
+      await(env.settings.update("auth.sessionMaxHours", 2, "admin", env.now.get()));
+      assertNull(env.auth.authenticate(op));        // 改短後已超過的立即失效
+      await(env.settings.update("auth.sessionMaxHours", 24, "admin", env.now.get()));
+      op = await(env.auth.login("op1", "Temp-pass-001", IP, "t")).token();
+      for (int i = 0; i < 45; i++) {                // 15 小時，超過原本的 12 小時仍有效
+        env.now.addAndGet(20 * 60_000L);
+        assertNotNull(env.auth.authenticate(op));
+      }
+    }
+  }
+
+  @Test
   void setupCodeIsVoidedAfterTooManyWrongTries() throws Exception {
     try (Env env = new Env()) {
       String code = await(env.auth.init());
