@@ -2,10 +2,10 @@
 // 步驟 3 下載 CSV。下載完成跳出提示，關閉提示後所有設定恢復預設值。
 import { api, ApiError, confirmDialog, fmtTime, h, handleAuthError, isAnalysis, requireLogin } from './common.js';
 import { renderNetwork } from './network-svg.js';
-import { createShiftButtons } from './date-bar.js';
 import { createJobProgress, fileUrl, runExportJob } from './export-job.js';
+import { createHourRange } from './time-range.js';
+import { addMonthsTo, ceilHour, floorHour } from './time-rules.js';
 
-const HOUR = 3_600_000;
 const $id = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat('zh-TW');
 
@@ -13,8 +13,8 @@ let view = null;
 let allIds = [];
 let maxRows = 1_048_575;
 const selected = new Set();
-let fromPicker = null;
-let toPicker = null;
+/** 起訖時間（time-range.js）；載入可下載的資料期間後才建立。 */
+let range = null;
 let busy = false;
 /** 可下載的資料期間（/api/query/availability）；earliestMs 為 null 表示目前沒有 RMS 資料。 */
 let avail = null;
@@ -80,18 +80,13 @@ document.querySelectorAll('input[name="sel-mode"]').forEach((radio) => {
 
 // ---------------------------------------------------------------- 步驟 2：時間
 
-function floorHour(ms) {
-  return Math.floor(ms / HOUR) * HOUR;
-}
-
 /**
  * 最晚可選的時間：現在所在這一小時的下一個整點（伺服器只輸出到現在，所以目前這一小時的資料也下載得到）。
  * 分析模式不再收集新資料，改以最後一筆資料所在這一小時的下一個整點為準。
  */
 function latestHour() {
   const now = isAnalysis() && avail && avail.latestMs ? Math.min(avail.latestMs, Date.now()) : Date.now();
-  const f = floorHour(now);
-  return new Date(f === now ? f : f + HOUR);
+  return new Date(ceilHour(now));
 }
 
 /** 最早可選的時間：有資料的最早整點；不知道時不限制。 */
@@ -105,8 +100,7 @@ function earliestHour() {
  */
 function defaultRange() {
   const end = latestHour();
-  let start = new Date(end);
-  start.setMonth(start.getMonth() - 1);
+  let start = addMonthsTo(end, -1);
   const first = earliestHour();
   if (first && first > start) start = first > end ? end : first;
   return [start, end];
@@ -174,75 +168,22 @@ async function loadAvailability() {
   showAvailability();
 }
 
-/** 台北時間的「2026-10-07T10:00」（伺服器用台北時間解讀）。 */
-function isoLocal(d) {
-  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', hourCycle: 'h23' }).formatToParts(d);
-  const o = Object.fromEntries(p.map((x) => [x.type, x.value]));
-  return `${o.year}-${o.month}-${o.day}T${o.hour}:00`;
-}
-
-function locale() {
-  const base = window.flatpickr.l10ns.zh_tw;
-  return {
-    ...base,
-    // 簡報：星期標題為 日、一、二…；月份顯示「7月」
-    weekdays: { shorthand: ['日', '一', '二', '三', '四', '五', '六'], longhand: base.weekdays.longhand },
-    months: { shorthand: Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
-      longhand: Array.from({ length: 12 }, (_, i) => `${i + 1}月`) },
-  };
-}
-
-function setupPickers() {
-  const common = {
-    locale: locale(),
-    enableTime: true,
-    time_24hr: true,
-    minuteIncrement: 60,
-    dateFormat: 'Y/m/d(D) H:00',
-    maxDate: latestHour(),
-    disableMobile: true,
-    monthSelectorType: 'static',
-    // 只到「時」：分鐘固定 00，不能改
-    onReady: (sel, str, fp) => {
-      if (fp.minuteElement) {
-        fp.minuteElement.readOnly = true;
-        fp.minuteElement.tabIndex = -1;
-      }
-    },
-  };
-  fromPicker = window.flatpickr($id('time-from'), {
-    ...common,
-    onChange: ([d]) => {
-      if (!d) return;
-      d.setMinutes(0, 0, 0);
-      // 防呆：結束時間不可早於開始時間（日曆上開始以前的日期變灰色）
-      toPicker.set('minDate', d);
-      const end = toPicker.selectedDates[0];
-      if (end && end < d) toPicker.setDate(d, false);
-      refreshEstimate();
-    },
-  });
-  toPicker = window.flatpickr($id('time-to'), {
-    ...common,
-    onChange: ([d]) => {
-      if (d) d.setMinutes(0, 0, 0);
-      refreshEstimate();
-    },
+function setupRange() {
+  range = createHourRange({
+    fromEl: $id('time-from'),
+    toEl: $id('time-to'),
+    shiftEl: $id('time-shift'),
+    min: earliestHour,
+    max: latestHour,
+    // 沒有資料的日期（系統開始收集以前、已刪除且沒有備份的月份）與未來的日期在月曆上反灰
+    limitCalendar: true,
+    onChange: refreshEstimate,
   });
 }
 
 function resetTimes() {
-  const [start, end] = defaultRange();
-  const first = earliestHour();
-  fromPicker.set('maxDate', latestHour());
-  toPicker.set('maxDate', latestHour());
-  // 沒有資料的日期（系統開始收集以前、已刪除且沒有備份的月份）在月曆上反灰
-  fromPicker.set('minDate', first);
-  fromPicker.setDate(start, false);
-  toPicker.set('minDate', start);
-  toPicker.setDate(end, false);
   document.querySelector('input[name="interval"][value="5"]').checked = true;
+  range.set(...defaultRange());
 }
 
 function intervalMin() {
@@ -255,8 +196,7 @@ document.querySelectorAll('input[name="interval"]').forEach((r) => r.addEventLis
 
 /** 預計列數＝選取的格數 × 時間點數（結束晚於現在時只算到現在）；與伺服器的算法相同。 */
 function estimate() {
-  const from = fromPicker && fromPicker.selectedDates[0];
-  const to = toPicker && toPicker.selectedDates[0];
+  const { from, to } = range ? range.get() : {};
   if (!from || !to) return null;
   const step = intervalMin() * 60_000;
   const fromMs = floorHour(from.getTime());
@@ -268,25 +208,8 @@ function estimate() {
   return { slots, rows: slots * selected.size };
 }
 
-/** 「◀ 前 N」「後 N ▶」：開始與結束一起平移一整段（不超出有資料的期間）。 */
-let shift = null;
-
-function setupShift() {
-  shift = createShiftButtons($id('time-shift'), {
-    get: () => [fromPicker.selectedDates[0], toPicker.selectedDates[0]],
-    set: (a, b) => {
-      fromPicker.setDate(a, false);
-      toPicker.set('minDate', a);
-      toPicker.setDate(b, false);
-      refreshEstimate();
-    },
-    min: () => earliestHour(),
-    max: () => latestHour(),
-  });
-}
-
 function refreshEstimate() {
-  if (shift) shift.refresh();
+  if (range) range.refresh();
   const est = estimate();
   const el = $id('row-estimate');
   const btn = $id('download-btn');
@@ -360,8 +283,7 @@ $id('download-btn').addEventListener('click', async () => {
   try {
     const body = {
       cells: allIds.filter((id) => selected.has(id)),
-      from: isoLocal(fromPicker.selectedDates[0]),
-      to: isoLocal(toPicker.selectedDates[0]),
+      ...range.iso(),
       interval: intervalMin(),
     };
     job = runExportJob('/api/query/rms', JOBS, body, progress.update);
@@ -396,7 +318,6 @@ $id('done-modal').addEventListener('hidden.bs.modal', async () => {
   await loadAvailability();
   resetTimes();
   $id('sel-hint').classList.remove('is-attention');
-  refreshEstimate();
 });
 
 $id('logout-btn').addEventListener('click', async () => {
@@ -423,10 +344,8 @@ $id('logout-btn').addEventListener('click', async () => {
     const drawn = new Set(view.selectableIds());
     allIds = j.cells.map((c) => c.id).filter((id) => drawn.has(id));
     await loadAvailability();
-    setupPickers();
+    setupRange();
     resetTimes();
-    setupShift();
-    refreshEstimate();
     setStatus('');
   } catch (e) {
     if (handleAuthError(e)) return;

@@ -3,12 +3,11 @@
 // 兩頁使用相同的元素 id：avail、time-from、time-to、[data-range]、input[name=format]、fill、download-btn、
 // estimate、download-result、#kind-tabs。
 import { ApiError, fmtTime, h, handleAuthError, isAnalysis } from './common.js';
-import { createShiftButtons } from './date-bar.js';
 import { createJobProgress, fileUrl, runExportJob } from './export-job.js';
+import { createHourRange } from './time-range.js';
+import { ceilHour, DAY, floorHour, HOUR } from './time-rules.js';
 
 const $id = (id) => document.getElementById(id);
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 const nf = new Intl.NumberFormat('zh-TW');
 const ym = (u) => `${u.slice(0, 4)}/${u.slice(4)}`;
 const short = (ms) => fmtTime(ms).slice(0, 16);
@@ -20,8 +19,7 @@ const short = (ms) => fmtTime(ms).slice(0, 16);
  * @returns {{refresh: () => void, kindChanged: () => void}}
  */
 export function setupDownload(catalog, getKind, getSelection) {
-  let fromPicker = null;
-  let toPicker = null;
+  let range = null;
   let busy = false;
 
   function series() {
@@ -51,15 +49,6 @@ export function setupDownload(catalog, getKind, getSelection) {
     $id('avail').replaceChildren(...lines);
   }
 
-  function floorHour(ms) {
-    return Math.floor(ms / HOUR) * HOUR;
-  }
-
-  function ceilHour(ms) {
-    const f = floorHour(ms);
-    return f === ms ? f : f + HOUR;
-  }
-
   /** 參考時間：一般是現在；分析模式不再收集新資料，改用最後一筆資料的時間。 */
   function refMs() {
     const latest = series().latestMs;
@@ -73,9 +62,7 @@ export function setupDownload(catalog, getKind, getSelection) {
   }
 
   function setRange(fromMs, toMs) {
-    fromPicker.setDate(new Date(fromMs), false);
-    toPicker.setDate(new Date(toMs), false);
-    refreshEstimate();
+    range.set(new Date(fromMs), new Date(toMs));
   }
 
   document.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => {
@@ -92,58 +79,13 @@ export function setupDownload(catalog, getKind, getSelection) {
     }
   }));
 
-  function locale() {
-    const base = window.flatpickr.l10ns.zh_tw;
-    return {
-      ...base,
-      weekdays: { shorthand: ['日', '一', '二', '三', '四', '五', '六'], longhand: base.weekdays.longhand },
-      months: { shorthand: Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
-        longhand: Array.from({ length: 12 }, (_, i) => `${i + 1}月`) },
-    };
-  }
-
-  function setupPickers() {
-    const common = {
-      locale: locale(),
-      enableTime: true,
-      time_24hr: true,
-      minuteIncrement: 60,
-      dateFormat: 'Y/m/d(D) H:00',
-      disableMobile: true,
-      monthSelectorType: 'static',
-      onReady: (sel, str, fp) => {
-        if (fp.minuteElement) {
-          fp.minuteElement.readOnly = true;
-          fp.minuteElement.tabIndex = -1;
-        }
-      },
-      onChange: ([d]) => {
-        if (d) d.setMinutes(0, 0, 0);
-        refreshEstimate();
-      },
-    };
-    fromPicker = window.flatpickr($id('time-from'), common);
-    toPicker = window.flatpickr($id('time-to'), common);
-    const end = ceilHour(refMs());
-    setRange(end - DAY, end);
-  }
-
-  /** 台北時間的「2026-10-07T10:00」（伺服器用台北時間解讀）。 */
-  function isoLocal(d) {
-    const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', hourCycle: 'h23' }).formatToParts(d);
-    const o = Object.fromEntries(p.map((x) => [x.type, x.value]));
-    return `${o.year}-${o.month}-${o.day}T${o.hour}:00`;
-  }
-
   function format() {
     return document.querySelector('input[name="format"]:checked').value;
   }
 
   /** 檢查條件；回傳錯誤訊息或 null。 */
   function problem() {
-    const from = fromPicker && fromPicker.selectedDates[0];
-    const to = toPicker && toPicker.selectedDates[0];
+    const { from, to } = range.get();
     if (!from || !to) return '請選擇開始與結束時間';
     if (to <= from) return '結束時間必須晚於開始時間';
     if (from.getTime() > Date.now()) return '開始時間不可晚於現在';
@@ -154,13 +96,10 @@ export function setupDownload(catalog, getKind, getSelection) {
     return null;
   }
 
-  let shift = null;
-
   function refreshEstimate() {
-    if (shift) shift.refresh();
+    range.refresh();
     const el = $id('estimate');
     const btn = $id('download-btn');
-    if (!fromPicker) return;
     const p = problem();
     el.className = 'small';
     if (p) {
@@ -170,7 +109,8 @@ export function setupDownload(catalog, getKind, getSelection) {
       return;
     }
     btn.disabled = busy;
-    const hours = (toPicker.selectedDates[0] - fromPicker.selectedDates[0]) / HOUR;
+    const { from, to } = range.get();
+    const hours = (to - from) / HOUR;
     const periods = Math.round(hours * 12);     // VD 每 5 分鐘一期
     const kind = getKind();
     if (kind === 'summary') {
@@ -223,7 +163,7 @@ export function setupDownload(catalog, getKind, getSelection) {
     setBusy(true);
     const kind = getKind();
     try {
-      const body = { from: isoLocal(fromPicker.selectedDates[0]), to: isoLocal(toPicker.selectedDates[0]) };
+      const body = range.iso();
       let url = '/api/vdquery/summary';
       if (kind === 'vd' || kind === 'section') {
         url = kind === 'vd' ? '/api/vdquery/vd' : '/api/vdquery/section';
@@ -263,20 +203,18 @@ export function setupDownload(catalog, getKind, getSelection) {
     }
   });
 
-  setupPickers();
-  // 「◀ 前 N」「後 N ▶」：開始與結束一起平移一整段（最早到有資料的時間，最晚到現在）
-  shift = createShiftButtons($id('time-shift'), {
-    get: () => [fromPicker.selectedDates[0], toPicker.selectedDates[0]],
-    set: (a, b) => {
-      fromPicker.setDate(a, false);
-      toPicker.setDate(b, false);
-      refreshEstimate();
-    },
+  // 月曆不限制日期（VD 與路段的資料期間不同），上下限只用在平移：最早到有資料的時間，最晚到現在
+  range = createHourRange({
+    fromEl: $id('time-from'),
+    toEl: $id('time-to'),
+    shiftEl: $id('time-shift'),
     min: () => (series().earliestMs ? new Date(floorHour(series().earliestMs)) : null),
     max: () => new Date(ceilHour(refMs())),
+    onChange: refreshEstimate,
   });
+  const end = ceilHour(refMs());
+  setRange(end - DAY, end);
   showAvailability();
-  refreshEstimate();
   return {
     refresh: refreshEstimate,
     kindChanged() {
