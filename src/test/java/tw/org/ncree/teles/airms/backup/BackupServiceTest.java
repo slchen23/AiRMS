@@ -238,11 +238,81 @@ class BackupServiceTest {
   }
 
   @Test
+  void diskStateFollowsMarkerDeviceAndDisk() {
+    // 參數：標記檔在、不同磁碟、裝置還在、可寫入
+    assertEquals(BackupDisk.State.CONNECTED, BackupDisk.classify(true, true, true, true));
+    assertEquals(BackupDisk.State.READ_ONLY, BackupDisk.classify(true, true, true, false));
+    assertEquals(BackupDisk.State.NO_MARKER, BackupDisk.classify(false, true, true, false));
+    assertEquals(BackupDisk.State.NOT_CONNECTED, BackupDisk.classify(true, true, false, true));   // 拔掉但掛載點還在
+    assertEquals(BackupDisk.State.NOT_CONNECTED, BackupDisk.classify(false, false, true, false)); // 沒掛載，只剩空資料夾
+    assertEquals(BackupDisk.State.SAME_DISK, BackupDisk.classify(true, false, true, true));
+    assertFalse(BackupDisk.devicePresent("/dev/airms-no-such-disk"));
+    assertTrue(BackupDisk.devicePresent("tmpfs"));
+  }
+
+  @Test
+  void diskStatusIsLiveAndNextRunFollowsRetry() throws Exception {
+    try (Env env = new Env()) {
+      TestClock clock = new TestClock(taipei(2026, 11, 5, 3, 0));
+      BackupService b = env.service(true, 2, clock);
+      Files.delete(env.target.resolve(".airms-backup"));
+      assertThrows(Exception.class, () -> await(b.runOnce()));
+      assertEquals("NOT_CONNECTED", await(b.diskStatus()).getString("state"));
+      assertEquals(taipei(2026, 11, 5, 4, 0), b.nextRunMs(clock.millis()));
+      // 標記檔回來後不必等下次備份，狀態立即改變（測試的暫存資料夾和資料目錄同一個磁碟）
+      Files.createFile(env.target.resolve(".airms-backup"));
+      JsonObject disk = await(b.diskStatus());
+      assertEquals("SAME_DISK", disk.getString("state"));
+      assertTrue(disk.getLong("totalBytes") > 0);
+      clock.ms.set(taipei(2026, 11, 5, 4, 0));
+      assertTrue(b.due(clock.millis()));
+      await(b.runOnce());
+      assertEquals(taipei(2026, 11, 6, 2, 0), b.nextRunMs(clock.millis()));
+    }
+  }
+
+  @Test
+  void startNowIgnoresRetryWaitButNeedsDisk() throws Exception {
+    try (Env env = new Env()) {
+      TestClock clock = new TestClock(taipei(2026, 11, 5, 3, 0));
+      BackupService b = env.service(true, 2, clock);
+      Files.delete(env.target.resolve(".airms-backup"));
+      // 備份碟不能用：不開始，也不記成一次失敗
+      assertThrows(Exception.class, () -> await(b.startNow()));
+      assertEquals("NEVER", b.status().getString("state"));
+      assertEquals(0, env.count("SELECT COUNT(*) FROM backup_log"));
+      assertThrows(Exception.class, () -> await(b.runOnce()));
+      Files.createFile(env.target.resolve(".airms-backup"));
+      clock.ms.addAndGet(60_000);
+      assertFalse(b.due(clock.millis()));           // 自動備份還在等一小時
+      await(b.startNow());
+      await(b.idle());
+      assertEquals("OK", b.status().getString("state"));
+      assertFalse(b.due(taipei(2026, 11, 5, 23, 0)));
+      assertThrows(Exception.class, () -> await(env.service(false, 2, clock).startNow()));
+    }
+  }
+
+  @Test
+  void startNowTwiceRunsOnce() throws Exception {
+    try (Env env = new Env()) {
+      BackupService b = env.service(true, 2, new TestClock(taipei(2026, 11, 5, 3, 0)));
+      Future<Void> first = b.startNow();
+      Future<Void> second = b.startNow();           // 同時按兩次：只有一次會開始
+      await(Future.join(first, second).otherwiseEmpty());
+      assertTrue(first.succeeded() ^ second.succeeded());
+      await(b.idle());
+      assertEquals(1, env.count("SELECT COUNT(*) FROM backup_log"));
+    }
+  }
+
+  @Test
   void disabledDoesNothing() throws Exception {
     try (Env env = new Env()) {
       BackupService b = env.service(false, 30, new TestClock(taipei(2026, 11, 5, 3, 0)));
       assertFalse(b.due(taipei(2026, 11, 5, 3, 0)));
       assertEquals("DISABLED", b.status().getString("state"));
+      assertEquals(null, await(b.diskStatus()));
       assertThrows(Exception.class, () -> await(b.runOnce()));
       assertEquals(0, env.count("SELECT COUNT(*) FROM backup_log"));
     }

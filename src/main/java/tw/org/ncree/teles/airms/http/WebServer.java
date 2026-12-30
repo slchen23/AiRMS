@@ -1,5 +1,6 @@
 package tw.org.ncree.teles.airms.http;
 
+import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpMethod;
@@ -54,7 +55,8 @@ public final class WebServer {
 
     router.get("/api/health").handler(ctx -> health(ctx, app));
     authApi.mount(router);
-    new AdminApi(app.auth(), app.settings(), app.ramps(), app.liveView(), app.network(), app.clock()::millis).mount(router);
+    new AdminApi(app.auth(), app.settings(), app.ramps(), app.liveView(), app.network(), app.backup(),
+        app.clock()::millis).mount(router);
     new ViewApi(app.ramps(), app.liveView(), app.settings(), app.config().view()).mount(router);
     new ControlApi(app.airms(), app.clock()::millis, app.config().analysis()).mount(router);
     new QueryApi(app.export(), app.ramps()::effectiveNetwork, app.auth(), app.feedHealth()).mount(router);
@@ -203,7 +205,8 @@ public final class WebServer {
       return;
     }
     out.put("feeds", feeds);
-    out.put("backup", app.backup().status());
+    JsonObject backup = app.backup().status();
+    out.put("backup", backup);
     TlsKeystore.Cert cert = app.tlsCert();
     if (cert != null) {
       // 憑證到期日本來就公開在 TLS 連線中，可以給未登入的首頁顯示
@@ -214,9 +217,12 @@ public final class WebServer {
           .put("state", cert.expired(now) ? "EXPIRED" : left < warn ? "EXPIRING" : "OK"));
     }
     // 讀磁碟空間（statvfs）可能卡住（例如外接碟休眠），不在 event loop 上做
-    ctx.vertx().executeBlocking(() -> storage(app), false).onComplete(ar -> {
-      if (ar.succeeded()) out.put("storage", ar.result());
-      else out.put("storage", new JsonObject().put("error", "無法讀取磁碟空間"));
+    Future<JsonObject> storage = ctx.vertx().<JsonObject>executeBlocking(() -> storage(app), false)
+        .otherwise(e -> new JsonObject().put("error", "無法讀取磁碟空間"));
+    Future<JsonObject> disk = app.backup().diskStatus().otherwiseEmpty();
+    Future.join(storage, disk).onComplete(ar -> {
+      out.put("storage", storage.result());
+      if (disk.result() != null) backup.put("disk", disk.result());
       Http.json(ctx, 200, out);
     });
   }

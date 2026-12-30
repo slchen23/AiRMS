@@ -37,7 +37,7 @@ public final class BackupVerticle extends VerticleBase {
   public Future<?> stop() {
     stopping = true;
     vertx.cancelTimer(timerId);
-    return inFlight.recover(e -> Future.succeededFuture());
+    return inFlight.transform(ar -> service.idle());
   }
 
   private void schedule(long delay) {

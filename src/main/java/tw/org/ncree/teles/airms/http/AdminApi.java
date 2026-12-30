@@ -14,6 +14,7 @@ import java.util.function.LongSupplier;
 import tw.org.ncree.teles.airms.auth.Account;
 import tw.org.ncree.teles.airms.auth.AuthService;
 import tw.org.ncree.teles.airms.auth.Permission;
+import tw.org.ncree.teles.airms.backup.BackupService;
 import tw.org.ncree.teles.airms.settings.SettingsService;
 import tw.org.ncree.teles.airms.view.LiveViewService;
 import tw.org.ncree.teles.airms.view.NetworkConfig;
@@ -21,7 +22,7 @@ import tw.org.ncree.teles.airms.view.RampService;
 import tw.org.ncree.teles.airms.view.SectionCoverage;
 
 /**
- * 管理工具 API（/api/admin/*）：使用者管理、登入管理、系統設定。全部需要管理者身分；
+ * 管理工具 API（/api/admin/*）：使用者管理、登入管理、系統設定、立即備份。全部需要管理者身分；
  * 必須變更密碼的帳號在改密碼前不能使用。每個異動都寫入 audit_log。
  */
 final class AdminApi {
@@ -32,15 +33,17 @@ final class AdminApi {
   private final RampService ramps;
   private final LiveViewService live;
   private final NetworkConfig network;
+  private final BackupService backup;
   private final LongSupplier clock;
 
   AdminApi(AuthService auth, SettingsService settings, RampService ramps, LiveViewService live, NetworkConfig network,
-           LongSupplier clock) {
+           BackupService backup, LongSupplier clock) {
     this.auth = auth;
     this.settings = settings;
     this.ramps = ramps;
     this.live = live;
     this.network = network;
+    this.backup = backup;
     this.clock = clock;
   }
 
@@ -81,6 +84,9 @@ final class AdminApi {
     }));
     router.put("/api/admin/ramps/:key").handler(this::updateRamp);
     router.delete("/api/admin/ramps/:key").handler(this::resetRamp);
+    // 立即備份：開始後就回應，進度與結果由 /api/health 的 backup 取得
+    router.post("/api/admin/backup").handler(ctx -> Http.respond(ctx, backup.startNow().compose(v ->
+        auth.audit(Http.principal(ctx), "BACKUP_RUN", null, null, Http.ip(ctx))), v -> Http.noContent(ctx)));
     // 路網路段（查看用）：來源 XML 的每一筆路段畫在圖上哪裡、目前速度分級
     router.get("/api/admin/sections").handler(ctx -> Http.respond(ctx, live.current(), j -> {
       JsonObject sec = j.getJsonObject("sections");

@@ -62,6 +62,9 @@ public final class BackupService {
   /** 月底最後一期資料可能在午夜後才抓到，上個月結束後等這麼久才備份上個月的月檔。 */
   static final long MONTH_GRACE_MS = 60 * 60_000L;
 
+  /** 首頁查備份碟狀態時最多等這麼久；硬碟卡住時首頁其他內容照常顯示。 */
+  static final long DISK_TIMEOUT_MS = 3_000L;
+
   private static final Pattern SOURCE = Pattern.compile("[a-z0-9_-]+");
   private static final Pattern CORE_FILE = Pattern.compile("core_\\d{8}_\\d{6}\\.db");
   private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
@@ -72,6 +75,8 @@ public final class BackupService {
   private final Map<Series, MonthlyStore> stores;
   private final Clock clock;
   private final WorkerExecutor worker;
+  /** 查備份碟狀態專用：不和備份（可能跑很久）排隊，硬碟卡住時也只佔住這一個執行緒。 */
+  private final WorkerExecutor diskWorker;
 
   private volatile State state;
   private volatile long lastAttemptMs;
@@ -79,6 +84,7 @@ public final class BackupService {
   private volatile String lastError;
   private volatile JsonObject lastDetail;
   private Future<JsonObject> running;
+  private Future<JsonObject> diskCheck;
 
   /** 一個「已備份」的單位：kind = xml:&lt;來源&gt; 或 db:&lt;系列&gt;；unit = yyyy-MM-dd 或 yyyyMM。 */
   public record DoneUnit(String kind, String unit, int files, long bytes) { }
@@ -91,6 +97,7 @@ public final class BackupService {
     this.stores = stores;
     this.clock = clock;
     this.worker = vertx.createSharedWorkerExecutor("airms-backup", 1, 2, TimeUnit.HOURS);
+    this.diskWorker = vertx.createSharedWorkerExecutor("airms-backup-disk", 1, 1, TimeUnit.MINUTES);
     this.state = cfg.enabled() ? State.NEVER : State.DISABLED;
   }
 
@@ -200,6 +207,41 @@ public final class BackupService {
       }
     });
     return f;
+  }
+
+  /** 立即備份不能開始的原因（給管理者看的訊息）。 */
+  public static final class NotReadyException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    NotReadyException(String message) {
+      super(message);
+    }
+  }
+
+  /**
+   * 首頁「立即備份」：先確認備份碟可用再開始，不受每日時間與失敗後隔一小時的限制。開始後就回傳，不等備份完成
+   * （結果看 status()）。備份碟不能用時不執行，也不記成一次失敗，所以不影響自動重試的時間。
+   */
+  public Future<Void> startNow() {
+    if (!cfg.enabled()) return Future.failedFuture(new NotReadyException("備份未啟用"));
+    if (state == State.RUNNING) return Future.failedFuture(new NotReadyException("備份正在進行中"));
+    return diskStatus().compose(disk -> {
+      BackupDisk.State s = BackupDisk.State.valueOf(disk.getString("state"));
+      if (s != BackupDisk.State.CONNECTED && s != BackupDisk.State.SAME_DISK) {
+        return Future.failedFuture(new NotReadyException(s.message()));
+      }
+      synchronized (this) {
+        // 等待檢查期間可能已由自動備份或另一位管理者開始
+        if (running != null) return Future.failedFuture(new NotReadyException("備份正在進行中"));
+        runOnce();   // 失敗已由 runOnce 記錄
+        return Future.succeededFuture();
+      }
+    });
+  }
+
+  /** 沒有備份在執行時完成（程式停止前等待手動開始的備份）。 */
+  synchronized Future<Void> idle() {
+    return running == null ? Future.succeededFuture() : running.transform(ar -> Future.succeededFuture());
   }
 
   // ---------------------------------------------------------------- 目的地
@@ -520,7 +562,36 @@ public final class BackupService {
         ? today.minusDays(1) : today;
     boolean overdue = lastSuccessMs <= 0 || day(lastSuccessMs).isBefore(expected);
     o.put("overdue", overdue && state != State.RUNNING);
+    o.put("nextAt", state == State.RUNNING ? null : Instant.ofEpochMilli(nextRunMs(now)).toString());
     return o;
+  }
+
+  /** 下次自動備份的時間（和 due() 相同的規則；實際執行會晚幾分鐘，因為每 10 分鐘檢查一次）。 */
+  long nextRunMs(long nowMs) {
+    LocalDate today = day(nowMs);
+    LocalDate d = lastSuccessMs > 0 && day(lastSuccessMs).equals(today) ? today.plusDays(1) : today;
+    long at = d.atTime(cfg.dailyAt()).atZone(MonthlyStore.TAIPEI).toInstant().toEpochMilli();
+    long retry = lastAttemptMs > 0 ? lastAttemptMs + RETRY_MS : 0;
+    return Math.max(nowMs, Math.max(at, retry));
+  }
+
+  /**
+   * 備份碟目前的連接狀態與空間（首頁「備份碟監控」）。每次都實際檢查；同時多人查詢時共用同一次檢查，
+   * 超過 DISK_TIMEOUT_MS 沒有回應就回 NO_RESPONSE。備份未啟用時回 null。
+   */
+  public Future<JsonObject> diskStatus() {
+    if (!cfg.enabled()) return Future.succeededFuture();
+    Future<JsonObject> f;
+    synchronized (this) {
+      if (diskCheck == null || diskCheck.isComplete()) {
+        diskCheck = diskWorker.executeBlocking(() -> BackupDisk.check(target(), cfg.volumeMarker(), rawXmlRoot)
+            .put("checkedAt", clock.instant().toString()), true);
+      }
+      f = diskCheck;
+    }
+    return f.timeout(DISK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .recover(e -> Future.succeededFuture(new JsonObject().put("state", BackupDisk.State.NO_RESPONSE.name())
+            .put("checkedAt", clock.instant().toString())));
   }
 
   public Future<Void> close() {
@@ -528,7 +599,7 @@ public final class BackupService {
     synchronized (this) {
       r = running == null ? Future.succeededFuture() : running;
     }
-    return r.transform(ar -> worker.close());
+    return r.transform(ar -> worker.close()).eventually(diskWorker::close);
   }
 
   static String clean(Throwable e) {

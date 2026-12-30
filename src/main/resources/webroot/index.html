@@ -53,6 +53,7 @@
         <div id="mode-alert"></div>
         <div id="feed-alert"></div>
         <div id="cert-alert"></div>
+        <div id="backup-alert"></div>
         <div id="storage-alert"></div>
         <div class="card">
           <div class="card-header"><h3 class="card-title">資料來源狀態</h3></div>
@@ -69,7 +70,20 @@
           <div class="card-footer small text-secondary" id="cert-info"></div>
         </div>
         <div class="card mt-3">
-          <div class="card-header"><h3 class="card-title">資料保存與備份</h3></div>
+          <div class="card-header d-flex align-items-center">
+            <h3 class="card-title">備份碟監控</h3>
+            <button type="button" class="btn btn-primary btn-sm ms-auto d-none" id="backup-now"><i class="bi bi-hdd" aria-hidden="true"></i> <span id="backup-now-text">立即備份</span></button>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive">
+              <table class="table table-sm mb-0">
+                <tbody id="backup-rows"><tr><td colspan="2" class="text-secondary">載入中…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="card mt-3">
+          <div class="card-header"><h3 class="card-title">資料保存</h3></div>
           <div class="card-body p-0">
             <div class="table-responsive">
               <table class="table table-sm mb-0">

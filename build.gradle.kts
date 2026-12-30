@@ -14,7 +14,7 @@ repositories {
   mavenCentral()
 }
 
-val vertxVersion = "5.2.2"
+val vertxVersion = "5.2.5"
 val log4jVersion = "2.26.1"
 val junitVersion = "5.11.4"
 

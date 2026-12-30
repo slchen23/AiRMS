@@ -2973,7 +2973,7 @@
    "label": "國1中往南",
    "freeway": "1",
    "direction": "S",
-   "vdId": "VD-N1-S-249.200-M-LOOP",
+   "vdId": "VD-N1-S-246.150-M-RS",
    "volLimit": 4200,
    "volContinuous": 350,
    "bell": {

@@ -35,6 +35,7 @@ const ACTION = {
   SETTING_RESET: '設定還原預設',
   RAMP_UPDATE: '修改路網匝道',
   RAMP_RESET: '路網匝道還原預設',
+  BACKUP_RUN: '立即備份',
   AIRMS_SET: 'AiRMS 設定送出',
   DATA_DOWNLOAD: '資料下載',
   VD_QUERY: 'VD／路段下載',

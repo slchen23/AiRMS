@@ -54,13 +54,13 @@ class SettingsServiceTest {
           Files.readString(Path.of("config.example.json"), StandardCharsets.UTF_8)));
       SettingsService s = new SettingsService(db, config, NetworkConfig.load(null));
       await(s.load());
-      assertEquals("VD-N1-S-249.200-M-LOOP", s.stringValue(SettingsService.screenlineKey("n1-250-s", "vdId")));
+      assertEquals("VD-N1-S-246.150-M-RS", s.stringValue(SettingsService.screenlineKey("n1-250-s", "vdId")));
       assertEquals(4200, s.intValue(SettingsService.screenlineKey("n1-250-s", "volLimit")));
       assertTrue(s.boolValue("view.requireLogin"));          // 預設首頁與即時監視都要登入
       assertTrue(invalid(s.update(SettingsService.screenlineKey("n1-250-s", "vdId"), "N1 246", "admin", 1))
           .contains("VD-"));
-      await(s.update(SettingsService.screenlineKey("n1-250-s", "vdId"), " VD-N1-S-246.150-M-RS ", "admin", 1));
-      assertEquals("VD-N1-S-246.150-M-RS", s.stringValue(SettingsService.screenlineKey("n1-250-s", "vdId")));
+      await(s.update(SettingsService.screenlineKey("n1-250-s", "vdId"), " VD-N1-S-250.516-N-LOOP ", "admin", 1));
+      assertEquals("VD-N1-S-250.516-N-LOOP", s.stringValue(SettingsService.screenlineKey("n1-250-s", "vdId")));
       assertTrue(invalid(s.update(SettingsService.screenlineKey("n1-250-s", "volLimit"), 0, "admin", 1))
           .contains("1～100000"));
 

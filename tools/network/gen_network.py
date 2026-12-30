@@ -320,7 +320,7 @@ SCREENLINES = [
      "volLimit": 5400, "volContinuous": 450, "bell": bell(1735, 573)},
     {"id": "n1-99-n", "label": "國1中往北", "freeway": "1", "direction": "N", "vdId": "VD-N1-N-101.510-M-LOOP",
      "volLimit": 5400, "volContinuous": 450, "bell": bell(1735, 733)},
-    {"id": "n1-250-s", "label": "國1中往南", "freeway": "1", "direction": "S", "vdId": "VD-N1-S-249.200-M-LOOP",
+    {"id": "n1-250-s", "label": "國1中往南", "freeway": "1", "direction": "S", "vdId": "VD-N1-S-246.150-M-RS",
      "volLimit": 4200, "volContinuous": 350, "bell": bell(-390, 110)},
     {"id": "n1-250-n", "label": "國1南往中", "freeway": "1", "direction": "N", "vdId": "VD-N1-N-244.780-M-LOOP",
      "volLimit": 3800, "volContinuous": 317, "bell": bell(-390, 262)},

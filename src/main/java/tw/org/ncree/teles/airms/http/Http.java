@@ -54,6 +54,8 @@ final class Http {
       error(ctx, 400, se.getMessage());
     } else if (e instanceof tw.org.ncree.teles.airms.view.RampService.InvalidRampException re) {
       error(ctx, 400, re.getMessage());
+    } else if (e instanceof tw.org.ncree.teles.airms.backup.BackupService.NotReadyException ne) {
+      error(ctx, 409, ne.getMessage());
     } else if (e instanceof BadRequest br) {
       error(ctx, 400, br.getMessage());
     } else {
